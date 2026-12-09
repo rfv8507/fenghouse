@@ -246,7 +246,7 @@ body.has-tray main { padding-bottom: 120px; }
 
 /* ---- 找房諮詢 ---- */
 .about { margin: 72px 0 16px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; align-items: center; }
-.about-art { margin: 0; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: #fbe6c8; }
+.about-art { margin: 0; background: var(--paper); }
 .about-art img { display: block; width: 100%; height: auto; }
 .about-text h2 { font-family: var(--serif); font-weight: 600; font-size: 36px; line-height: 1.4; letter-spacing: .06em; margin: 0 0 20px; }
 .about-text > p { color: var(--stone); font-size: 17px; line-height: 1.9; max-width: 34em; }
@@ -267,7 +267,7 @@ body.has-tray main { padding-bottom: 120px; }
 .consult-steps strong { color: var(--ink); font-size: 16px; font-weight: 500; }
 .contact-card { border-top: 1px solid var(--line); padding-top: 24px; }
 .advisor { display: grid; grid-template-columns: 136px 1fr; gap: 20px; align-items: start; }
-.advisor-photo { width: 136px; height: 170px; object-fit: cover; border-radius: var(--r); display: block; filter: grayscale(1); }
+.advisor-photo { width: 136px; height: 170px; object-fit: cover; border-radius: var(--r); display: block; }
 .advisor-note { color: var(--stone); font-size: 14px; margin: 0 0 12px; }
 .advisor-qr { margin-top: 20px; display: flex; }
 .contact-card h2 { font-family: var(--serif); font-size: 18px; margin: 0 0 10px; }
