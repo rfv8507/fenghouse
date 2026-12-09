@@ -2,7 +2,7 @@
 // 只有綁定過的管理者能用；其他人傳的訊息一律不回應（官方帳號原本的聊天不受影響）。
 //
 // 需要的祕密變數：LINE_CHANNEL_SECRET、LINE_CHANNEL_ACCESS_TOKEN
-// KV（PHOTOS）裡的資料：
+// D1 的 line_state 資料表（KV 在不同地區之間會有延遲，綁定碼可能讀不到，所以改用 D1）：
 //   line:admins          已綁定的管理者 LINE userId 清單
 //   line:bind:<6位數>    後台產生的綁定碼（10 分鐘有效）
 //   line:target:<userId> 照片要加到哪一間（30 分鐘有效）
@@ -47,16 +47,34 @@ export async function pushToAdmins(env, text) {
   return ok ? admins.length : 0;
 }
 
+// ---------- 狀態（存在 D1 的 line_state） ----------
+export async function stGet(env, key) {
+  const r = await env.DB.prepare("SELECT value FROM line_state WHERE key = ? AND (expires IS NULL OR expires > ?)").bind(key, Date.now()).first();
+  return r ? r.value : null;
+}
+export async function stPut(env, key, value, ttlSec) {
+  await env.DB.prepare("INSERT INTO line_state (key, value, expires) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires = excluded.expires")
+    .bind(key, value, ttlSec ? Date.now() + ttlSec * 1000 : null).run();
+}
+export async function stDel(env, key) {
+  await env.DB.prepare("DELETE FROM line_state WHERE key = ? OR (expires IS NOT NULL AND expires < ?)").bind(key, Date.now()).run();
+}
+
 export const lineConfigured = (env) => !!(env.LINE_CHANNEL_SECRET && env.LINE_CHANNEL_ACCESS_TOKEN);
 export async function getAdmins(env) {
-  return (await env.PHOTOS.get("line:admins", { type: "json" })) || [];
+  return JSON.parse((await stGet(env, "line:admins")) || "[]");
 }
 
 // ---------- Webhook ----------
 export async function lineWebhook(request, env, ctx, core) {
   if (!lineConfigured(env)) return new Response("LINE not configured", { status: 503 });
   const body = await request.text();
-  if (!(await verify(env, body, request.headers.get("x-line-signature")))) return new Response("Bad signature", { status: 401 });
+  // 記錄最近一次收到的時間，後台可以看出 LINE 有沒有連到網站
+  if (!(await verify(env, body, request.headers.get("x-line-signature")))) {
+    await stPut(env, "line:lastBadSig", String(Date.now()));
+    return new Response("Bad signature", { status: 401 });
+  }
+  await stPut(env, "line:lastOk", String(Date.now()));
   const { events = [] } = JSON.parse(body || "{}");
   // 先回 200 給 LINE，實際處理放在背景做
   ctx.waitUntil(Promise.all(events.map((e) => handle(env, e, core, new URL(request.url).origin).catch((err) => {
@@ -75,12 +93,13 @@ async function handle(env, e, core, origin) {
 
   if (!isAdmin) {
     // 只處理綁定碼，其他訊息完全不回應
-    const code = msg.type === "text" && msg.text.trim().match(/^(?:綁定\s*)?(\d{6})$/)?.[1];
+    const t = msg.type === "text" ? msg.text.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\s/g, "") : "";
+    const code = t.match(/^(?:綁定)?(\d{6})$/)?.[1];
     if (!code) return;
-    const ok = await env.PHOTOS.get(`line:bind:${code}`);
+    const ok = await stGet(env, `line:bind:${code}`);
     if (!ok) return reply(env, e.replyToken, "綁定碼不對或已經過期，請到後台重新產生。");
-    await env.PHOTOS.delete(`line:bind:${code}`);
-    await env.PHOTOS.put("line:admins", JSON.stringify([...admins, uid]));
+    await stDel(env, `line:bind:${code}`);
+    await stPut(env, "line:admins", JSON.stringify([...admins, uid]));
     return reply(env, e.replyToken, `綁定完成！之後你在這裡傳的物件資料會直接上架到網站。\n\n${HELP}`);
   }
 
@@ -137,7 +156,7 @@ async function handleText(env, uid, text, core, origin) {
       if (looksLikeListing(text)) return createFromText(env, uid, rest, core, origin, id);
       return `找不到物件 ${id}。傳「清單」可以看所有物件編號。`;
     }
-    await env.PHOTOS.put(`line:target:${uid}`, id, { expirationTtl: TARGET_TTL });
+    await stPut(env, `line:target:${uid}`, id, TARGET_TTL);
     if (!rest) return summary(l, core, origin) + "\n\n接下來 30 分鐘內傳的照片會加到這一間。";
 
     const st = STATUSES.find((s) => rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
@@ -183,7 +202,7 @@ async function createFromText(env, uid, text, core, origin, forcedId) {
     photos: [],
   };
   const created = await core.create(env, data, fields.status || "上架", forcedId || fields.id);
-  await env.PHOTOS.put(`line:target:${uid}`, created.id, { expirationTtl: TARGET_TTL });
+  await stPut(env, `line:target:${uid}`, created.id, TARGET_TTL);
   const probs = core.problemsOf(created).filter((p) => p !== "沒有照片");
   const blocking = probs.filter((p) => !p.startsWith("待確認"));
   const head = blocking.length
@@ -272,7 +291,7 @@ export function checkText(c) {
 async function handleImage(env, e, uid, core) {
   const set = e.message.imageSet; // 一次傳多張時 LINE 會給 { id, index, total }
   const isLast = !set || set.index === set.total;
-  const id = await env.PHOTOS.get(`line:target:${uid}`);
+  const id = await stGet(env, `line:target:${uid}`);
   if (!id) {
     if (isLast) return reply(env, e.replyToken, "不知道照片要加到哪一間。請先傳物件編號（例如「A123」）或新的物件資料，再傳照片。");
     return;
@@ -287,7 +306,7 @@ async function handleImage(env, e, uid, core) {
   const key = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
   await env.PHOTOS.put(`photo:${key}`, buf, { metadata: { type: ext === "jpg" ? "image/jpeg" : type } });
   let count = await core.appendPhoto(env, id, `/photos/${key}`, MAX_PHOTOS);
-  await env.PHOTOS.put(`line:target:${uid}`, id, { expirationTtl: TARGET_TTL });
+  await stPut(env, `line:target:${uid}`, id, TARGET_TTL);
   if (count === null) {
     await env.PHOTOS.delete(`photo:${key}`);
     if (isLast) return reply(env, e.replyToken, `${id} 已經有 ${MAX_PHOTOS} 張照片，沒有再加。要換照片請到後台。`);

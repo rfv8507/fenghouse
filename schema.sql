@@ -23,3 +23,6 @@ CREATE TABLE IF NOT EXISTS listing_views (
   views INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (id, device)
 );
+
+-- LINE 小幫手的綁定碼、已綁定帳號、照片要加到哪一間（需要立即一致，所以不放 KV）
+CREATE TABLE IF NOT EXISTS line_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER);

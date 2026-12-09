@@ -83,6 +83,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .line-head h2 { font-family: var(--serif); font-size: 19px; margin: 0; }
 .line-status { margin: 0; flex: 1; color: var(--stone); font-size: 14px; }
 .line-status span { font-weight: 500; }
+.line-conn { margin: 10px 0 0; font-size: 14px; color: var(--stone); }
 .line-code { margin-top: 14px; padding: 14px 16px; border-radius: var(--r); background: #E7EFE9; }
 .line-code .code { font-size: 34px; font-weight: 700; letter-spacing: .18em; color: var(--pine); margin: 0 0 4px; font-variant-numeric: tabular-nums; }
 .line-code p { margin: 0; }

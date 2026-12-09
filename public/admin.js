@@ -153,6 +153,16 @@
     $("#line-status").innerHTML = !info.configured
       ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 LINE_CHANNEL_SECRET 和 LINE_CHANNEL_ACCESS_TOKEN`
       : info.admins ? `<span class="t-ok">使用中</span>，已綁定 ${info.admins} 個 LINE 帳號` : `已設定，還沒有綁定任何 LINE 帳號`;
+    const t = (ms) => new Date(ms).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    let conn = "";
+    if (info.configured) {
+      if (info.lastBadSig && (!info.lastOk || info.lastBadSig > info.lastOk))
+        conn = `<span class="t-bad">${t(info.lastBadSig)} 收到 LINE 的訊息，但 Channel secret 對不上</span>：請確認 Cloudflare 裡的 LINE_CHANNEL_SECRET 和 LINE Developers「Basic settings」的 Channel secret 一樣，改完要按 Deploy。`;
+      else if (info.lastOk) conn = `最近一次收到 LINE 訊息：${t(info.lastOk)}`;
+      else conn = `還沒收到過 LINE 的訊息：請確認 LINE Developers 的 Webhook URL 已填好、已打開 Use webhook，並按 Verify 測試。`;
+    }
+    $("#line-conn").innerHTML = conn;
+    $("#line-conn").hidden = !conn;
     $("#line-bind").hidden = !info.configured;
     $("#line-box details").open = !info.configured;
   }

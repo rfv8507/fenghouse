@@ -1,6 +1,6 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
-import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText } from "./line.js";
+import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
@@ -288,15 +288,18 @@ async function admin(request, env, path) {
   // LINE 小幫手設定
   if (path === "line" && method === "GET") {
     await env.PHOTOS.put("meta:origin", new URL(request.url).origin);
-    return json({ configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook` });
+    return json({
+      configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook`,
+      lastOk: Number(await stGet(env, "line:lastOk")) || null, lastBadSig: Number(await stGet(env, "line:lastBadSig")) || null,
+    });
   }
   if (path === "line/bind" && method === "POST") {
     const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 900000 + 100000);
-    await env.PHOTOS.put(`line:bind:${code}`, "1", { expirationTtl: 600 });
+    await stPut(env, `line:bind:${code}`, "1", 600);
     return json({ code, expiresAt: Date.now() + 600e3 });
   }
   if (path === "line/admins" && method === "DELETE") {
-    await env.PHOTOS.delete("line:admins");
+    await stDel(env, "line:admins");
     return json({ ok: true });
   }
   if (path === "stats" && method === "GET") return stats(env);
