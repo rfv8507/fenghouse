@@ -74,6 +74,7 @@
     listings = data.listings;
     $("#login").hidden = true; $("#app").hidden = false;
     renderCheck(data.lastCheck);
+    api("line").then(renderLine).catch(() => {});
     fillDatalists();
     render();
   }
@@ -143,6 +144,33 @@
     e.target.disabled = true;
     try { renderCheck(await api("check", { method: "POST" })); toast("檢查完成"); } catch (err) { toast(err.message, true); }
     e.target.disabled = false;
+  });
+
+  // ---- LINE 小幫手 ----
+  function renderLine(info) {
+    $("#line-box").hidden = false;
+    $("#line-webhook").textContent = info.webhookUrl;
+    $("#line-status").innerHTML = !info.configured
+      ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 LINE_CHANNEL_SECRET 和 LINE_CHANNEL_ACCESS_TOKEN`
+      : info.admins ? `<span class="t-ok">使用中</span>，已綁定 ${info.admins} 個 LINE 帳號` : `已設定，還沒有綁定任何 LINE 帳號`;
+    $("#line-bind").hidden = !info.configured;
+    $("#line-box details").open = !info.configured;
+  }
+  $("#line-bind").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const { code } = await api("line/bind", { method: "POST" });
+      $("#line-code-num").textContent = code;
+      $("#line-code").hidden = false;
+    } catch (err) { toast(err.message, true); }
+    e.target.disabled = false;
+  });
+  $("#line-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#line-webhook").textContent); toast("已複製"); } catch { toast("無法複製，請手動選取", true); }
+  });
+  $("#line-reset").addEventListener("click", async () => {
+    if (!confirm("確定要解除所有 LINE 帳號的綁定？解除後要重新輸入綁定碼才能用。")) return;
+    try { await api("line/admins", { method: "DELETE" }); renderLine(await api("line")); toast("已解除綁定"); } catch (err) { toast(err.message, true); }
   });
 
   function fillDatalists() {

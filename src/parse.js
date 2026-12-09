@@ -1,0 +1,302 @@
+// 把 LINE 傳來的物件文字（記事本格式或「欄位：內容」格式）整理成物件欄位。
+// 只回傳有讀到的欄位；看不懂的地方放進 warnings，讓小幫手回覆時提醒。
+
+export const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
+
+const DISTRICTS = [
+  "北屯區", "西屯區", "南屯區", "太平區", "大里區", "霧峰區", "烏日區", "豐原區", "后里區", "石岡區",
+  "東勢區", "和平區", "新社區", "潭子區", "大雅區", "神岡區", "大肚區", "沙鹿區", "龍井區", "梧棲區",
+  "清水區", "大甲區", "外埔區", "大安區", "中區", "東區", "南區", "西區", "北區",
+];
+
+// 特色：[網站上的名稱, 判斷用的寫法]
+const FEATURES = [
+  ["可養貓", /可(?:養)?貓|貓咪?可/],
+  ["可養寵物", /可(?:養)?寵(?:物)?|可(?:養)?狗|寵物可|寵物友善/],
+  ["可開伙", /可開伙|可炊|可煮|可開火/],
+  ["有電梯", /電梯/],
+  ["有陽台", /陽台/],
+  ["可申請租補", /租補|租屋補助|租金補貼/],
+  ["可入籍", /入籍|設籍|遷戶籍/],
+  ["可短租", /短租/],
+  ["近捷運", /近捷運|捷運.{0,6}(?:步行|走路|分鐘)/],
+  ["近公車", /公車/],
+  ["高樓層", /高樓層/],
+  ["免服務費", /免服務費/],
+];
+const EQUIPMENT = [
+  ["冷氣", /冷氣/], ["洗衣機", /洗衣機/], ["冰箱", /冰箱/], ["熱水器", /熱水器/], ["天然瓦斯", /天然氣|天然瓦斯/],
+  ["網路", /網路|wifi|wi-fi/i], ["床", /床(?!頭)/], ["衣櫃", /衣櫃|衣櫥/], ["沙發", /沙發/], ["第四台", /第四台/],
+];
+const INCLUDES = [["管理費", /管理費/], ["水費", /水/], ["電費", /電(?!梯)/], ["網路費", /網路|網/], ["瓦斯費", /瓦斯/], ["清潔費", /清潔/]];
+// 「車位」或「停車」開始，到逗號、句號或下一個欄位為止（括號內的月租也算進來）
+const PARK_SEG = /(?:(?:無|沒有|不含)\s*)?(?:車位|停車位?)[^,。;\n]*?(?:\([^)]*\)|(?=[,。;\n]|\s+(?:租金|管理費|可|不可|限|⚠)|$))/g;
+const STATUS_WORDS = ["上架", "自租下", "自住下", "禁上各大平台"];
+
+const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+const toHalf = (s) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  .replace(/[／]/g, "/").replace(/[：]/g, ":").replace(/[，]/g, ",").replace(/[（]/g, "(").replace(/[）]/g, ")")
+  .replace(/[Ｆｆ]/g, "F").replace(/　/g, " ");
+const cnDigits = (s) => s.replace(/([一二兩三四五六七八九])(?=\s*[房廳衛])/g, (c) => CN_NUM[c]);
+
+// "22,000"、"2.2萬"、"22000元" → 22000
+export function money(s) {
+  if (s == null) return "";
+  const m = String(s).replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(萬|k|K)?/);
+  if (!m) return "";
+  let n = Number(m[1]);
+  if (m[2] === "萬") n *= 10000;
+  if (m[2] === "k" || m[2] === "K") n *= 1000;
+  return Math.round(n);
+}
+
+// 判斷某個寫法在文字中是「可以」、「不可」還是「待確認」
+function judge(text, re) {
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+  let result = null;
+  for (const m of text.matchAll(g)) {
+    const before = text.slice(Math.max(0, m.index - 4), m.index);
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 5);
+    if (/(待確認|待問|再確認)\s*:?\s*$/.test(before)) { result = "ask"; continue; }
+    if (/(不|禁|無|沒有|勿)\s*$/.test(before) || /^\s*(:|：)?\s*(不可|不行|no|NO|✗|×|❌)/.test(after)) result = result || "no";
+    else if (/^\s*(\?|？|待確認|待問|再確認|確認中)/.test(after)) result = "ask";
+    else result = "yes";
+  }
+  return result;
+}
+
+function parseParking(line, out, warn) {
+  if (/(無|沒有|不含|不提供)\s*車位|車位\s*:?\s*(無|沒有)/.test(line)) { out.parking = ""; out.parkingFee = ""; return; }
+  let type = "";
+  if (/平移/.test(line)) type = "機械式平移";
+  else if (/上層/.test(line)) type = "機械式上層";
+  else if (/下層/.test(line)) type = "機械式下層";
+  else if (/平面/.test(line)) type = "平面式";
+  else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、下層還是平移，請補上");
+  else warn.push("有寫車位，但看不出是平面式還是機械式，請補上");
+  if (type) out.parking = type;
+  const fee = line.match(/(\d[\d,]*(?:\.\d+)?\s*萬?)\s*元?\s*(?:\/\s*月|每月|一個月)/) || line.match(/(?:另租|另計|加|\+)\s*(\d[\d,]*)/) || line.match(/(\d[\d,]{2,})\s*元/);
+  if (fee && !/含車位|車位含|含在租金/.test(line)) out.parkingFee = money(fee[1]);
+  else if (type) out.parkingFee = "";
+}
+
+function parseFloor(s, out) {
+  let m = s.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)\s*(?:F|樓)?/);
+  if (m && Number(m[1]) <= Number(m[2]) + 1) { out.floor = Number(m[1]); out.totalFloors = Number(m[2]); return true; }
+  m = s.match(/(?:總樓層|共)\s*(\d+)\s*(?:F|樓|層)/);
+  if (m) out.totalFloors = Number(m[1]);
+  m = s.match(/(?:^|[^\d/])(\d{1,2})\s*(?:F|樓)(?!\s*\/)/);
+  if (m && !/頂/.test(s.slice(Math.max(0, m.index - 2), m.index + 1))) { out.floor = Number(m[1]); return true; }
+  return !!out.totalFloors;
+}
+
+function parseLayout(s, out) {
+  s = cnDigits(s);
+  const m = s.match(/(\d+)\s*房\s*(?:(\d+)\s*廳)?\s*(?:(\d+)\s*衛)?/);
+  if (m) {
+    out.rooms = Number(m[1]);
+    out.layout = `${m[1]}房${m[2] ? m[2] + "廳" : ""}${m[3] ? m[3] + "衛" : ""}`;
+    if (!out.type) out.type = "整層住家";
+  }
+  if (/分租套房/.test(s)) { out.type = "分租套房"; out.rooms = out.rooms || 1; }
+  else if (/套房/.test(s) && !m) { out.type = "獨立套房"; out.rooms = 1; out.layout = out.layout || "套房"; }
+  else if (/雅房/.test(s)) { out.type = "雅房"; out.rooms = out.rooms || 1; out.layout = out.layout || "雅房"; }
+  else if (/整層/.test(s)) out.type = "整層住家";
+}
+
+const KEYS = {
+  title: /^(標題|名稱|物件名稱)$/, id: /^(編號|物件編號)$/, address: /^(地址|位置)$/, district: /^(區域|行政區|區)$/,
+  mrt: /^(捷運|捷運站)$/, type: /^(類型|房型)$/, building: /^(型態|建物|建物型態)$/, layout: /^(格局|房數)$/,
+  sizePing: /^(坪數|室內坪數|面積)$/, floor: /^(樓層)$/, totalFloors: /^(總樓層)$/, rent: /^(租金|月租|價格|租)$/,
+  mgmtFee: /^(管理費)$/, parking: /^(車位)$/, parkingFee: /^(車位費|車位另租|車位租金)$/, gender: /^(性別|性別限制)$/,
+  features: /^(特色)$/, equipment: /^(設備|家具家電)$/, includes: /^(租金含|租金包含|包含|含)$/, pending: /^(待確認)$/,
+  description: /^(說明|介紹|物件介紹|描述)$/, note: /^(備註|內部備註)$/, landlord: /^(房東|屋主|房東電話)$/, status: /^(狀態)$/,
+  pets: /^(寵物|養寵物)$/, cook: /^(開伙)$/,
+};
+
+// text：使用者傳來的文字。回傳 { fields, warnings, found }
+export function parseListingText(raw, opts = {}) {
+  const text = toHalf(String(raw || "")).replace(/\r/g, "");
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const out = {};
+  const warn = [];
+  const features = new Set(), noFeatures = new Set(), pending = new Set(), equipment = new Set(), includes = new Set();
+  const desc = [];
+  const explicit = {};
+
+  // 1. 「欄位：內容」
+  const body = [];
+  for (const line of lines) {
+    const kv = line.match(/^([^:\d]{1,6})\s*:\s*(.+)$/);
+    const key = kv && Object.keys(KEYS).find((k) => KEYS[k].test(kv[1].trim()));
+    if (key) explicit[key] = kv[2].trim();
+    else body.push(line);
+  }
+
+  // 2. 自由文字（記事本格式）
+  // 修改既有物件時，若只寫了「欄位：內容」，就只改那些欄位，不從內容裡猜其他欄位
+  const all = opts.explicitOnly && Object.keys(explicit).length && !body.length ? "" : lines.join("\n");
+  const free = body.join("\n");
+
+  // 行政區
+  const d = DISTRICTS.find((x) => all.includes(x)) ||
+    DISTRICTS.filter((x) => x.length === 3).find((x) => new RegExp(x.slice(0, 2) + "(?![路街大區])").test(all));
+  if (d) out.district = d;
+
+  // 地址
+  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?/);
+  if (addr) out.address = addr[0].replace(/^臺中市/, "台中市");
+
+  // 格局、類型
+  parseLayout(free, out);
+  if (/頂樓加蓋|頂加/.test(all)) out.rooftop = true;
+  if (/電梯大樓|大樓|華廈|社區/.test(free)) out.building = "電梯大樓";
+  else if (/公寓/.test(free)) out.building = "公寓";
+  else if (/透天/.test(free)) out.building = "透天厝";
+  else if (/別墅/.test(free)) out.building = "別墅";
+  if (/(僅|只)?限男/.test(all)) out.gender = "限男";
+  else if (/(僅|只)?限女/.test(all)) out.gender = "限女";
+  else if (/男女(皆|不拘|都)可|男女不限/.test(all)) out.gender = "男女皆可";
+
+  // 坪數、樓層
+  const size = free.match(/(\d+(?:\.\d+)?)\s*坪/);
+  if (size) out.sizePing = Number(size[1]);
+  for (const line of body) if (!/車位|管理費|租金/.test(line) && parseFloor(line, out)) break;
+
+  // 捷運
+  const mrt = all.match(/捷運\s*([一-龥]{2,6}?)站/);
+  if (mrt) out.mrt = mrt[1] + "站";
+
+  // 租金（先把管理費、車位、押金等其他金額拿掉再找）
+  const strip = (l) => l.replace(PARK_SEG, " ").replace(/(管理費|押金|服務費|仲介費|電費|水費)\s*:?\s*\d[\d,.]*\s*(萬|元)?(\s*\/\s*(月|度))?/g, " ");
+  let rent = body.map(strip).join("\n").match(/(?<![另出承轉位補])(?:租金|月租|租)\s*:?\s*(\d[\d,]*(?:\.\d+)?\s*萬?)/);
+  if (!rent) for (const raw of body) {
+    const line = strip(raw);
+    rent = line.match(/(\d[\d,]*(?:\.\d+)?\s*萬?)\s*元?\s*(?:\/\s*月|\/m|每月)/i) || line.match(/(\d[\d,]{3,})\s*元/) || line.match(/(\d+(?:\.\d+)?\s*萬)/);
+    if (rent) break;
+  }
+  // 最後才找單獨的數字（例如「南屯區 2房 15000」）
+  if (!rent) for (const raw of body) {
+    const line = strip(raw).replace(/09\d{2}[-\s]?\d{3}[-\s]?\d{3}/g, " ");
+    const m = [...line.matchAll(/(?:^|[^\d.])(\d{1,3},\d{3}|\d{4,6})(?![\d.,]*\s*(?:坪|樓|F|號|巷|弄|-|年|cm))/gi)].map((x) => money(x[1])).find((n) => n >= 1000 && n <= 300000);
+    if (m) { rent = [null, String(m)]; break; }
+  }
+  if (rent) out.rent = money(rent[1]);
+
+  // 管理費
+  if (/(含|包)管理費|管理費\s*(含|包含|已含)|免管理費|無管理費/.test(all)) { out.mgmtFee = ""; if (!/無管理費|免管理費/.test(all)) includes.add("管理費"); }
+  else {
+    const mg = free.match(/管理費\s*:?\s*(\d[\d,]*)/);
+    if (mg) out.mgmtFee = money(mg[1]);
+  }
+
+  // 車位（記事本：車位後面括號寫月租＝可不租、另外計費；⚠️ 注意事項裡也可能有）
+  const parkSegs = body.flatMap((l) => l.match(PARK_SEG) || []);
+  if (parkSegs.length) {
+    const p = {}; const w = [];
+    parseParking(parkSegs.join(" "), p, w);
+    Object.assign(out, p);
+    warn.push(...w);
+  }
+
+  // 特色、設備、租金含
+  for (const [name, re] of FEATURES) {
+    const r = judge(all, re);
+    if (r === "yes") features.add(name);
+    else if (r === "no") noFeatures.add(name);
+    else if (r === "ask") pending.add(name);
+  }
+  if (features.has("可養寵物")) features.add("可養貓");
+  if (noFeatures.has("可養寵物") && !features.has("可養貓")) noFeatures.add("可養貓");
+  // 「寵物待確認」「寵物?」
+  if (/寵物\s*(?:是否可|可否)?\s*(?:待確認|待問|再確認|\?)/.test(all)) {
+    pending.add("可養寵物"); features.delete("可養寵物");
+    if (!features.has("可養貓")) pending.add("可養貓");
+  }
+  for (const [name, re] of EQUIPMENT) if (judge(all, re) === "yes") equipment.add(name);
+  for (const seg of all.matchAll(/(?:租金)?(?:包含|含)([^,。.;\n()]{1,12})/g)) {
+    if (/車位/.test(seg[1])) continue;
+    for (const [name, re] of INCLUDES) if (re.test(seg[1])) includes.add(name);
+  }
+
+  // 房東電話（內部資料）
+  const phone = all.match(/(?:房東|屋主)?[^\n\d]{0,6}(09\d{2}[-\s]?\d{3}[-\s]?\d{3})/);
+  if (phone) out.landlord = phone[0].replace(/^[\s:]+/, "").trim();
+
+  // 注意事項（⚠️、※ 開頭）放進網站上的介紹
+  for (const line of body) if (/^(⚠️?|※|\*|＊|❗|!)/.test(line)) desc.push(line);
+  if (desc.length) out.description = desc.join("\n");
+
+  // 標題：【】或「」包起來的字
+  const t = all.match(/[【「]([^】」\n]{2,30})[】」]/);
+  if (t) out.title = t[1].trim();
+
+  // 3. 「欄位：內容」優先
+  const e = explicit;
+  if (e.title) out.title = e.title;
+  if (e.id) out.id = e.id.toUpperCase();
+  if (e.address) out.address = e.address;
+  if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
+  if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
+  if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);
+  if (e.building) out.building = /大樓|華廈|電梯/.test(e.building) ? "電梯大樓" : /透天/.test(e.building) ? "透天厝" : e.building;
+  if (e.layout) parseLayout(e.layout, out);
+  if (e.sizePing) out.sizePing = Number(String(e.sizePing).match(/[\d.]+/)?.[0]) || "";
+  if (e.floor) parseFloor(e.floor.includes("/") || /[F樓]/.test(e.floor) ? e.floor : e.floor + "F", out);
+  if (e.totalFloors) out.totalFloors = Number(e.totalFloors.match(/\d+/)?.[0]) || "";
+  if (e.rent) out.rent = money(e.rent);
+  if (e.mgmtFee) {
+    if (/含|無|免|0/.test(e.mgmtFee) && !/\d{2,}/.test(e.mgmtFee)) { out.mgmtFee = ""; if (/含/.test(e.mgmtFee)) includes.add("管理費"); }
+    else out.mgmtFee = money(e.mgmtFee);
+  }
+  if (e.parking) {
+    const p = {}; const w = [];
+    parseParking("車位 " + e.parking, p, w);
+    Object.assign(out, p);
+    for (const x of w) if (!warn.includes(x)) warn.push(x);
+  }
+  if (e.parkingFee) out.parkingFee = /含|無|0/.test(e.parkingFee) && !/\d{2,}/.test(e.parkingFee) ? "" : money(e.parkingFee);
+  if (e.gender) out.gender = /男女|不限|皆可/.test(e.gender) ? "男女皆可" : /男/.test(e.gender) ? "限男" : /女/.test(e.gender) ? "限女" : e.gender;
+  const list = (s) => s.split(/[,、\s/]+/).map((x) => x.trim()).filter(Boolean);
+  if (e.features) for (const x of list(e.features)) {
+    const hit = FEATURES.find(([n, re]) => n === x || re.test(x));
+    if (hit) features.add(hit[0]);
+  }
+  if (e.equipment) for (const x of list(e.equipment)) equipment.add((EQUIPMENT.find(([n, re]) => n === x || re.test(x)) || [x])[0]);
+  if (e.includes) for (const x of list(e.includes)) { const hit = INCLUDES.find(([n, re]) => n === x || re.test(x)); if (hit) includes.add(hit[0]); }
+  if (e.pending) for (const x of list(e.pending)) { const hit = FEATURES.find(([n, re]) => n === x || re.test(x)); pending.add(hit ? hit[0] : x); if (hit) features.delete(hit[0]); }
+  if (e.pets) {
+    const v = e.pets;
+    const tgt = /貓/.test(v) && !/狗|寵/.test(v) ? ["可養貓"] : ["可養寵物", "可養貓"];
+    if (/待|\?|確認/.test(v)) tgt.forEach((x) => { pending.add(x); features.delete(x); });
+    else if (/不|禁|no|×/i.test(v)) tgt.forEach((x) => { noFeatures.add(x); features.delete(x); });
+    else if (/可|ok|yes|✓/i.test(v)) tgt.forEach((x) => features.add(x));
+  }
+  if (e.cook) {
+    if (/待|\?|確認/.test(e.cook)) { pending.add("可開伙"); features.delete("可開伙"); }
+    else if (/不|禁/.test(e.cook)) { noFeatures.add("可開伙"); features.delete("可開伙"); }
+    else features.add("可開伙");
+  }
+  if (e.description) out.description = [e.description, ...desc].join("\n");
+  if (e.note) out.note = e.note;
+  if (e.landlord) out.landlord = e.landlord;
+  if (e.status) {
+    const s = STATUS_WORDS.find((x) => e.status.includes(x));
+    if (s) out.status = s; else warn.push(`狀態「${e.status}」看不懂，要用：${STATUS_WORDS.join("、")}`);
+  }
+
+  for (const x of noFeatures) features.delete(x);
+  if (features.size) out.features = [...features];
+  if (noFeatures.size) out.noFeatures = [...noFeatures];
+  if (pending.size) out.pending = [...pending];
+  if (equipment.size) out.equipment = [...equipment];
+  if (includes.size) out.includes = [...includes];
+  if (out.floor && out.totalFloors && out.floor > out.totalFloors) warn.push(`樓層 ${out.floor} 比總樓層 ${out.totalFloors} 還高，請確認`);
+
+  return { fields: out, warnings: warn };
+}
+
+// 沒寫標題時自動產生，例如「西屯區 電梯大樓 2房2廳1衛」
+export function autoTitle(l) {
+  return [l.district, l.building, l.layout && !/套房|雅房/.test(l.layout) ? l.layout : l.type].filter(Boolean).join(" ");
+}

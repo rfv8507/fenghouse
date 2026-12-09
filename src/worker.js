@@ -1,5 +1,6 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
+import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText } from "./line.js";
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
@@ -20,18 +21,20 @@ export default {
     const url = new URL(request.url);
     const p = url.pathname;
     try {
-      if (p === "/api/listings" && request.method === "GET") return publicListings(env);
-      if (p === "/api/hit" && request.method === "POST") return hit(request, env);
-      if (p.startsWith("/photos/") && request.method === "GET") return getPhoto(env, p.slice(8));
-      if (p === "/api/admin/login" && request.method === "POST") return login(request, env);
-      if (p === "/api/admin/logout" && request.method === "POST") return logout();
+      if (p === "/api/listings" && request.method === "GET") return await publicListings(env);
+      if (p === "/api/hit" && request.method === "POST") return await hit(request, env);
+      if (p.startsWith("/photos/") && request.method === "GET") return await getPhoto(env, p.slice(8));
+      if (p === "/api/line/webhook" && request.method === "POST") return await lineWebhook(request, env, ctx, core);
+      if (p === "/api/admin/login" && request.method === "POST") return await login(request, env);
+      if (p === "/api/admin/logout" && request.method === "POST") return await logout();
       if (p.startsWith("/api/admin/")) {
         if (!(await isAuthed(request, env))) return json({ error: "請先登入" }, 401);
-        return admin(request, env, p.slice("/api/admin/".length));
+        return await admin(request, env, p.slice("/api/admin/".length));
       }
       if (p.startsWith("/api/")) return json({ error: "找不到這個網址" }, 404);
       return env.ASSETS.fetch(request);
     } catch (err) {
+      if (err.status) return json({ error: err.message }, err.status);
       console.error(err);
       return json({ error: "伺服器發生錯誤，請稍後再試", detail: String(err?.message || err) }, 500);
     }
@@ -39,7 +42,7 @@ export default {
 
   // 每天台灣時間 03:00（UTC 19:00）執行：檢查所有物件並記錄結果
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(dailyCheck(env));
+    ctx.waitUntil(dailyCheck(env, { push: true }));
   },
 };
 
@@ -97,10 +100,46 @@ function clean(input) {
 
 async function nextId(env) {
   const { results } = await env.DB.prepare("SELECT id FROM listings").all();
-  const nums = results.map((r) => Number(String(r.id).replace(/\D/g, ""))).filter((x) => x > 0);
+  const nums = results.filter((r) => /^A\d+$/i.test(r.id)).map((r) => Number(r.id.slice(1)));
   const next = (nums.length ? Math.max(...nums) : 100) + 1;
   return `A${next}`;
 }
+
+// 新增、更新物件（後台和 LINE 小幫手共用）
+async function createListing(env, body, status, wantedId) {
+  const id = String(wantedId || "").trim().toUpperCase() || (await nextId(env));
+  if (!/^[\w-]{1,20}$/.test(id)) throw httpError(400, "物件編號只能用英文、數字與 -");
+  if (await readOne(env, id)) throw httpError(409, `物件編號 ${id} 已經存在`);
+  const now = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, JSON.stringify(clean(body)), STATUSES.includes(status) ? status : PUBLIC_STATUS, now, now).run();
+  return readOne(env, id);
+}
+async function saveListing(env, id, body, status) {
+  const existing = await readOne(env, id);
+  if (!existing) throw httpError(404, `找不到物件 ${id}`);
+  const data = clean(body);
+  // 舊照片若被移除，一併刪掉檔案
+  const removed = (existing.photos || []).filter((u) => !data.photos.includes(u) && u.startsWith("/photos/"));
+  await env.DB.prepare("UPDATE listings SET data = ?, status = ?, updated_at = ? WHERE id = ?")
+    .bind(JSON.stringify(data), STATUSES.includes(status) ? status : existing.status, new Date().toISOString(), id).run();
+  await Promise.all(removed.map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
+  return readOne(env, id);
+}
+async function setStatus(env, id, status) {
+  await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, new Date().toISOString(), id).run();
+}
+// 一次加一張照片（多張同時傳進來也不會互相蓋掉）。回傳目前張數；已滿則回傳 null
+async function appendPhoto(env, id, url, max) {
+  const r = await env.DB.prepare(`UPDATE listings SET data = json_insert(data, '$.photos[#]', ?), updated_at = ?
+    WHERE id = ? AND json_array_length(data, '$.photos') < ? RETURNING json_array_length(data, '$.photos') AS n`)
+    .bind(url, new Date().toISOString(), id, max).first();
+  return r ? r.n : null;
+}
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+const core = { readAll, readOne, problemsOf, dailyCheck, create: createListing, save: saveListing, setStatus, appendPhoto };
 
 // ---------- 公開 ----------
 async function publicListings(env) {
@@ -207,14 +246,7 @@ async function admin(request, env, path) {
 
   if (path === "listings" && method === "POST") {
     const body = await request.json();
-    const id = String(body.id || "").trim() || (await nextId(env));
-    if (!/^[\w-]{1,20}$/.test(id)) return json({ error: "物件編號只能用英文、數字與 -" }, 400);
-    if (await readOne(env, id)) return json({ error: `物件編號 ${id} 已經存在` }, 409);
-    const status = STATUSES.includes(body.status) ? body.status : PUBLIC_STATUS;
-    const data = clean(body);
-    await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, JSON.stringify(data), status, now, now).run();
-    return json({ ok: true, listing: await readOne(env, id) }, 201);
+    return json({ ok: true, listing: await createListing(env, body, body.status, body.id) }, 201);
   }
 
   const m = path.match(/^listings\/([\w-]+)(\/status)?$/);
@@ -231,14 +263,7 @@ async function admin(request, env, path) {
     }
     if (!m[2] && method === "PUT") {
       const body = await request.json();
-      const status = STATUSES.includes(body.status) ? body.status : existing.status;
-      const data = clean(body);
-      // 舊照片若被移除，一併刪掉檔案
-      const removed = (existing.photos || []).filter((u) => !data.photos.includes(u) && u.startsWith("/photos/"));
-      await env.DB.prepare("UPDATE listings SET data = ?, status = ?, updated_at = ? WHERE id = ?")
-        .bind(JSON.stringify(data), status, now, id).run();
-      await Promise.all(removed.map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
-      return json({ ok: true, listing: await readOne(env, id) });
+      return json({ ok: true, listing: await saveListing(env, id, body, body.status) });
     }
     if (!m[2] && method === "DELETE") {
       await env.DB.prepare("DELETE FROM listings WHERE id = ?").bind(id).run();
@@ -259,13 +284,28 @@ async function admin(request, env, path) {
   }
 
   if (path === "check" && method === "POST") return json(await dailyCheck(env));
+
+  // LINE 小幫手設定
+  if (path === "line" && method === "GET") {
+    await env.PHOTOS.put("meta:origin", new URL(request.url).origin);
+    return json({ configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook` });
+  }
+  if (path === "line/bind" && method === "POST") {
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 900000 + 100000);
+    await env.PHOTOS.put(`line:bind:${code}`, "1", { expirationTtl: 600 });
+    return json({ code, expiresAt: Date.now() + 600e3 });
+  }
+  if (path === "line/admins" && method === "DELETE") {
+    await env.PHOTOS.delete("line:admins");
+    return json({ ok: true });
+  }
   if (path === "stats" && method === "GET") return stats(env);
 
   return json({ error: "找不到這個功能" }, 404);
 }
 
 // ---------- 每日檢查 ----------
-async function dailyCheck(env) {
+async function dailyCheck(env, { push = false } = {}) {
   const all = await readAll(env);
   const issues = all
     .filter((l) => l.status === PUBLIC_STATUS)
@@ -278,7 +318,10 @@ async function dailyCheck(env) {
     offline: all.filter((l) => l.status !== PUBLIC_STATUS).length,
     issues,
   };
+  // 有問題才用 LINE 通知（免費方案每月推播則數有限）
+  // 只有「待確認」不算錯（網站上當作不可），不推播
+  const serious = issues.filter((x) => x.problems.some((m) => !m.startsWith("待確認")));
+  if (push && serious.length) summary.pushed = await pushToAdmins(env, checkText({ ...summary, issues: serious }) + `\n\n到後台修正：${(await env.PHOTOS.get("meta:origin")) || ""}/admin.html`).catch(() => 0);
   await env.PHOTOS.put("meta:lastCheck", JSON.stringify(summary));
-  // 第三階段：在這裡用 LINE 推播 summary 給你
   return summary;
 }

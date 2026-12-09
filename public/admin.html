@@ -53,6 +53,24 @@
         <button type="button" class="btn small" id="run-check">立即檢查</button>
       </section>
 
+      <section class="line-box" id="line-box" hidden>
+        <div class="line-head">
+          <h2>LINE 小幫手</h2>
+          <p id="line-status" class="line-status"></p>
+          <button type="button" class="btn small" id="line-bind">產生綁定碼</button>
+        </div>
+        <div class="line-code" id="line-code" hidden>
+          <p class="code" id="line-code-num"></p>
+          <p>用你的 LINE 把這 6 個數字傳給小幫手的官方帳號，10 分鐘內有效。綁定後，傳物件資料給它就會自動上架。</p>
+        </div>
+        <details class="line-setup">
+          <summary>設定資料</summary>
+          <p>Webhook 網址（貼到 LINE Developers 的 Messaging API 設定）：</p>
+          <p class="url-row"><code id="line-webhook"></code><button type="button" class="btn small" id="line-copy">複製</button></p>
+          <p><button type="button" class="link danger-link" id="line-reset">解除所有人的綁定</button></p>
+        </details>
+      </section>
+
       <div class="toolbar">
         <div class="tabs" role="tablist" id="tabs"></div>
         <div class="tool-right">
