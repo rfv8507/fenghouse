@@ -2,7 +2,7 @@
   const cfg = window.SITE_CONFIG || {};
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view") };
+  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view") };
   const grid = $("#grid");
   const form = $("#filters");
   let listings = [];
@@ -22,6 +22,49 @@
   const parkingName = (l) => (!hasParking(l) ? "" : l.parking.startsWith("機械式") ? `機械式車位（${l.parking.slice(3)}）` : `${l.parking}車位`);
   const parkingFeeText = (l) => (parkingExtra(l) ? `另租 ${money(parkingFeeOf(l))} 元／月（可不租）` : "含在租金內");
   const total = (l) => num(l.rent) + (num(l.mgmtFee) || 0);
+
+  // ---- 聯絡方式（在 config.js 設定） ----
+  const telHref = (p) => `tel:${String(p).replace(/[^\d+]/g, "")}`;
+  function contactItems({ withForm = true } = {}) {
+    const out = [];
+    if (cfg.lineContactUrl || cfg.lineId) {
+      const label = esc(cfg.lineId || "加入好友");
+      out.push(`<li><span>官方 LINE</span>${cfg.lineContactUrl ? `<a href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">${label}</a>` : label}</li>`);
+    }
+    if (cfg.phone) out.push(`<li><span>電話</span><a href="${esc(telHref(cfg.phone))}">${esc(cfg.phone)}</a></li>`);
+    if (withForm && cfg.consultFormUrl) out.push(`<li><span>幫我找房</span><a href="#/consult">填寫顧問式租屋需求表單</a></li>`);
+    return out.join("");
+  }
+  const qrBlock = () => (cfg.lineQr && cfg.lineContactUrl
+    ? `<figure class="line-qr"><img src="${esc(cfg.lineQr)}" alt="官方 LINE 加好友 QR code" width="132" height="132"><figcaption>用手機掃描<br>加官方 LINE</figcaption></figure>`
+    : "");
+  const lineAddBtn = () => (cfg.lineContactUrl ? `<a class="btn-line-add" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">加官方 LINE 好友</a>` : "");
+  function renderContact() {
+    $("[data-contact-list]").innerHTML = contactItems();
+    $("[data-contact-qr]").innerHTML = qrBlock();
+    const direct = contactItems({ withForm: false });
+    const card = $("[data-contact]");
+    card.hidden = !direct;
+    card.innerHTML = direct ? `<h2>想直接聊聊？</h2><div class="contact-row"><ul>${direct}</ul>${qrBlock()}</div>${lineAddBtn()}` : "";
+    if (!cfg.consultFormUrl) { $$('[href="#/consult"]').forEach((a) => a.closest("li, aside, a").hidden = true); }
+  }
+
+  // ---- 觀看人數：只記「手機或電腦」和今天是不是第一次來，不記任何個人資料 ----
+  const ua = navigator.userAgent;
+  const device = /Mobi|Android|iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) ? "mobile" : "desktop";
+  function track(r) {
+    let v = 0;
+    try {
+      const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
+      if (localStorage.getItem("fzf-day") !== today) { localStorage.setItem("fzf-day", today); v = 1; }
+    } catch {}
+    const l = r && !["saved", "compare", "consult"].includes(r) ? r : "";
+    const body = JSON.stringify({ d: device, v, l });
+    try {
+      if (navigator.sendBeacon) navigator.sendBeacon("/api/hit", new Blob([body], { type: "application/json" }));
+      else fetch("/api/hit", { method: "POST", body, keepalive: true, headers: { "content-type": "application/json" } });
+    } catch {}
+  }
 
   // ---- 收藏與比較（存在這台裝置上） ----
   const store = {
@@ -93,7 +136,7 @@
     saved = new Set([...saved].filter((id) => ids.has(id)));
     compare = compare.filter((id) => ids.has(id));
     persist();
-    if (cfg.lineContactUrl) { const a = $("#footer-line"); a.href = cfg.lineContactUrl; a.hidden = false; }
+    renderContact();
     buildControls();
     readUrl();
     route();
@@ -426,6 +469,7 @@
     const lineBtn = (cls) => cfg.lineContactUrl
       ? `<a class="${cls}" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">LINE 預約帶看</a>`
       : `<span class="${cls} off" aria-disabled="true">LINE 預約帶看（即將開放）</span>`;
+    const telBtn = (cls) => (cfg.phone ? `<a class="${cls}" href="${esc(telHref(cfg.phone))}" aria-label="打電話 ${esc(cfg.phone)}">打電話 ${esc(cfg.phone)}</a>` : "");
     const feeRows = [
       ["租金", `${money(l.rent)} 元`],
       ["管理費", num(l.mgmtFee) > 0 ? `${money(l.mgmtFee)} 元` : "無／已含"],
@@ -457,11 +501,12 @@
           ${priceBlock(l)}
           <dl class="fee-rows">${feeRows}</dl>
           ${lineBtn("btn-line")}
+          ${telBtn("btn-tel")}
           <div class="fee-actions">${favBtn(l, "fav-inline")}${cmpBtn(l, "cmp-btn cmp-link")}</div>
           <p class="code">物件編號 ${esc(l.id)}</p>
         </aside>
       </div>
-      <div class="mobile-cta">${lineBtn("btn-line")}</div>`;
+      <div class="mobile-cta">${lineBtn("btn-line")}${cfg.phone ? `<a class="btn-tel-icon" href="${esc(telHref(cfg.phone))}" aria-label="打電話 ${esc(cfg.phone)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5h2.6l1.4 4.2-2 1.5a12 12 0 0 0 6.2 6.2l1.5-2 4.2 1.4v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2Z"/></svg></a>` : ""}</div>`;
 
     $$("[data-i]", views.detail).forEach((el) => el.addEventListener("click", () => openLightbox(photos, Number(el.dataset.i))));
     const g = $("#gallery");
@@ -540,18 +585,39 @@
     document.title = "比較物件｜豐找房";
   }
 
+  // ---- 找房諮詢 ----
+  let tallyLoaded = false;
+  function renderConsult() {
+    document.title = "顧問式租屋需求表單｜豐找房";
+    const url = cfg.consultFormUrl || "";
+    $("#consult-open").href = url;
+    const frame = $("#consult-frame");
+    if (!frame.src && url) {
+      const u = new URL(url);
+      u.pathname = u.pathname.replace("/r/", "/embed/");
+      ["alignLeft", "transparentBackground", "dynamicHeight"].forEach((k) => u.searchParams.set(k, "1"));
+      frame.src = u.toString();
+      if (!tallyLoaded) { tallyLoaded = true; const sc = document.createElement("script"); sc.src = "https://tally.so/widgets/embed.js"; sc.async = true; document.head.appendChild(sc); }
+    }
+  }
+
   // ---- 路由 ----
+  let currentTracked = null;
   function route() {
     const r = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
     currentRoute = r;
     const isList = r === "" || r === "saved";
+    const isConsult = r === "consult";
     views.list.hidden = !isList;
-    views.detail.hidden = isList || r === "compare";
+    views.detail.hidden = isList || r === "compare" || isConsult;
     views.compare.hidden = r !== "compare";
+    views.consult.hidden = !isConsult;
     $("#hero").hidden = !isList;
-    document.body.classList.toggle("on-detail", !isList && r !== "compare");
-    $$("[data-nav]").forEach((a) => a.classList.toggle("current", (a.dataset.nav === "saved") === (r === "saved") && isList));
+    document.body.classList.toggle("on-detail", !isList && r !== "compare" && !isConsult);
+    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "saved" ? "saved" : isList ? "list" : "")));
+    if (r !== currentTracked) { currentTracked = r; track(r); }
     if (isList) { document.title = "豐找房｜台中租屋"; renderList(r === "saved"); }
+    else if (isConsult) renderConsult();
     else if (r === "compare") renderCompare();
     else renderDetail(r);
     renderBadges();

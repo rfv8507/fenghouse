@@ -233,7 +233,41 @@ body.has-tray main { padding-bottom: 120px; }
 .site-footer { border-top: 1px solid var(--line); color: var(--stone); font-size: 14px; }
 .footer-inner { display: flex; justify-content: space-between; gap: 24px; padding-top: 32px; padding-bottom: 40px; flex-wrap: wrap; }
 .site-footer .brand { font-size: 22px; margin-bottom: 4px; }
-.footer-side { text-align: right; }
+.footer-contact { display: flex; gap: 28px; align-items: flex-start; }
+.line-qr { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12.5px; color: var(--stone); text-align: center; line-height: 1.5; }
+.line-qr img { display: block; width: 132px; height: 132px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); padding: 6px; }
+.contact-row { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; }
+.btn-line-add { display: none; }
+.footer-contact h2 { font-family: var(--serif); font-size: 17px; color: var(--ink); margin: 0 0 8px; letter-spacing: .04em; }
+.footer-contact ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+.footer-contact li, .contact-card li { display: grid; grid-template-columns: 5.5em 1fr; }
+.footer-contact li span, .contact-card li span { color: var(--stone); }
+.footer-contact a { color: var(--ink); font-weight: 500; }
+
+/* ---- 找房諮詢 ---- */
+.consult-band { margin: 56px 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 24px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 28px 32px; }
+.consult-band h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 4px; letter-spacing: .04em; }
+.consult-band p { color: var(--stone); }
+.btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 52px; padding: 0 28px; border-radius: var(--r); background: var(--pine); color: var(--white); text-decoration: none; font-family: var(--serif); font-weight: 600; font-size: 18px; letter-spacing: .06em; white-space: nowrap; }
+.btn-primary:hover { background: var(--pine-hover); }
+.consult { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; padding: 40px 0 64px; align-items: start; }
+.consult-intro { position: sticky; top: 104px; }
+.consult-intro > p { color: var(--stone); margin: 16px 0 28px; font-size: 17px; line-height: 1.8; }
+.consult-steps { list-style: none; margin: 0 0 28px; padding: 0; counter-reset: s; display: grid; gap: 14px; }
+.consult-steps li { counter-increment: s; display: grid; grid-template-columns: 36px 1fr; column-gap: 12px; color: var(--stone); font-size: 14px; }
+.consult-steps li::before { content: counter(s); grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--pine); color: var(--pine); display: grid; place-items: center; font-weight: 500; font-size: 15px; }
+.consult-steps strong { color: var(--ink); font-size: 16px; font-weight: 500; }
+.contact-card { border-top: 1px solid var(--line); padding-top: 20px; }
+.contact-card h2 { font-family: var(--serif); font-size: 18px; margin: 0 0 10px; }
+.contact-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.contact-card a { color: var(--pine); font-weight: 500; }
+.consult-form { background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 20px 16px; }
+.consult-form iframe { width: 100%; min-height: 960px; border: 0; display: block; }
+.consult-alt { font-size: 14px; color: var(--stone); text-align: center; padding-top: 8px; }
+.btn-tel { display: flex; align-items: center; justify-content: center; margin-top: 10px; height: 48px; border-radius: var(--r); border: 1px solid var(--pine); color: var(--pine); text-decoration: none; font-weight: 500; font-variant-numeric: tabular-nums; }
+.btn-tel:hover { background: var(--ok-bg); }
+.btn-tel-icon { flex: none; width: 56px; height: 56px; border-radius: var(--r); border: 1px solid var(--pine); display: grid; place-items: center; }
+.btn-tel-icon svg { width: 24px; height: 24px; fill: none; stroke: var(--pine); stroke-width: 1.6; stroke-linejoin: round; }
 
 /* ---- 平板 ---- */
 @media (max-width: 1024px) {
@@ -292,9 +326,17 @@ body.has-tray main { padding-bottom: 120px; }
   .d-sec h2 { font-size: 21px; }
   .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mobile-cta { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 36; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--white); border-top: 1px solid var(--line); }
-  .mobile-cta .btn-line { margin: 0; }
+  .mobile-cta { display: flex; gap: 10px; }
+  .mobile-cta .btn-line { margin: 0; flex: 1; }
+  .fee-card .btn-tel { display: none; }
+  .consult { grid-template-columns: 1fr; gap: 24px; padding-top: 24px; }
+  .line-qr { display: none; }
+  .btn-line-add { display: flex; align-items: center; justify-content: center; height: 48px; margin-top: 14px; border-radius: var(--r); background: var(--pine); color: var(--white) !important; text-decoration: none; font-weight: 500; }
+  .consult-intro { position: static; }
+  .consult-form { padding: 4px 8px 12px; }
+  .consult-band { flex-direction: column; align-items: stretch; padding: 24px 20px; }
+  .consult-band h2 { font-size: 21px; }
   body.on-detail .tray { bottom: 81px; }
   .page-title { font-size: 26px; }
   .compare-head { flex-direction: column; align-items: flex-start; }
-  .footer-side { text-align: left; }
 }

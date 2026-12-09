@@ -17,6 +17,7 @@
       <a class="brand" href="#/">豐找房</a>
       <nav class="header-nav" aria-label="主選單">
         <a href="#/" data-nav="list">租屋搜尋</a>
+        <a href="#/consult" data-nav="consult">找房諮詢</a>
         <a href="#/saved" data-nav="saved" class="nav-icon" aria-label="我的收藏">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg>
           <span id="saved-n" class="nav-badge"></span>
@@ -64,10 +65,33 @@
       </div>
       <div id="active" class="active-tags"></div>
       <div id="grid" class="grid" aria-live="polite"></div>
+      <aside class="consult-band">
+        <div>
+          <h2>沒看到合適的房子？</h2>
+          <p>告訴我們預算、區域和生活習慣，我們幫你從還沒公開的物件裡挑。</p>
+        </div>
+        <a class="btn-primary" href="#/consult">填寫找房需求</a>
+      </aside>
     </section>
 
     <section id="detail-view" class="detail" hidden></section>
     <section id="compare-view" class="compare" hidden></section>
+    <section id="consult-view" class="consult" hidden>
+      <div class="consult-intro">
+        <h1 class="page-title">顧問式租屋需求表單</h1>
+        <p>找房很花時間。填好這份表單，我們會依照你的預算、通勤和生活需求，整理適合的物件再跟你聯絡。</p>
+        <ol class="consult-steps">
+          <li><strong>填寫需求</strong>大約 3 分鐘</li>
+          <li><strong>我們整理物件</strong>挑出符合條件的房子</li>
+          <li><strong>約時間看房</strong>用 LINE 或電話跟你確認</li>
+        </ol>
+        <div class="contact-card" data-contact></div>
+      </div>
+      <div class="consult-form">
+        <iframe id="consult-frame" title="顧問式租屋需求表單" loading="lazy"></iframe>
+        <p class="consult-alt">表單沒有出現？<a id="consult-open" href="#" target="_blank" rel="noopener">在新分頁開啟表單</a></p>
+      </div>
+    </section>
   </main>
 
   <div id="compare-tray" class="tray" hidden>
@@ -103,9 +127,13 @@
         <p class="brand">豐找房</p>
         <p>陪你一起找好房。物件資訊以實際看屋為準。</p>
       </div>
-      <div class="footer-side">
-        <a id="footer-line" href="#" hidden target="_blank" rel="noopener">LINE 聯絡我們</a>
-        <p id="updated"></p>
+      <div class="footer-contact">
+        <div>
+          <h2>聯絡我們</h2>
+          <ul data-contact-list></ul>
+          <p id="updated"></p>
+        </div>
+        <div data-contact-qr></div>
       </div>
     </div>
   </footer>

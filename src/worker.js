@@ -21,6 +21,7 @@ export default {
     const p = url.pathname;
     try {
       if (p === "/api/listings" && request.method === "GET") return publicListings(env);
+      if (p === "/api/hit" && request.method === "POST") return hit(request, env);
       if (p.startsWith("/photos/") && request.method === "GET") return getPhoto(env, p.slice(8));
       if (p === "/api/admin/login" && request.method === "POST") return login(request, env);
       if (p === "/api/admin/logout" && request.method === "POST") return logout();
@@ -117,6 +118,38 @@ async function getPhoto(env, key) {
   return new Response(value, {
     headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=31536000, immutable" },
   });
+}
+
+// ---------- 觀看人數 ----------
+// 每天每種裝置記一筆：visitors＝當天第一次來的人數，views＝看過的頁數。不存 IP 或任何個人資料。
+const BOT_UA = /bot|crawl|spider|slurp|preview|facebookexternalhit|line-poker|headless|lighthouse/i;
+const taiwanDay = (d = new Date()) => new Date(d.getTime() + 8 * 3600e3).toISOString().slice(0, 10);
+
+async function hit(request, env) {
+  const ua = request.headers.get("user-agent") || "";
+  if (!ua || BOT_UA.test(ua)) return new Response(null, { status: 204 });
+  const body = await request.json().catch(() => ({}));
+  const device = body.d === "mobile" || body.d === "desktop" ? body.d : /Mobi|Android|iPhone|iPad|iPod/i.test(ua) ? "mobile" : "desktop";
+  const isNew = body.v ? 1 : 0;
+  const day = taiwanDay();
+  const stmts = [
+    env.DB.prepare(`INSERT INTO daily_stats (day, device, visitors, views) VALUES (?, ?, ?, 1)
+      ON CONFLICT(day, device) DO UPDATE SET visitors = visitors + excluded.visitors, views = views + 1`).bind(day, device, isNew),
+  ];
+  const id = typeof body.l === "string" && /^[\w-]{1,20}$/.test(body.l) ? body.l : "";
+  if (id) stmts.push(env.DB.prepare(`INSERT INTO listing_views (id, device, views) VALUES (?, ?, 1)
+      ON CONFLICT(id, device) DO UPDATE SET views = views + 1`).bind(id, device));
+  await env.DB.batch(stmts);
+  return new Response(null, { status: 204 });
+}
+
+async function stats(env) {
+  const today = taiwanDay();
+  const from = taiwanDay(new Date(Date.now() - 29 * 864e5));
+  const { results: daily } = await env.DB.prepare("SELECT day, device, visitors, views FROM daily_stats WHERE day >= ? ORDER BY day").bind(from).all();
+  const { results: total } = await env.DB.prepare("SELECT device, SUM(visitors) AS visitors, SUM(views) AS views FROM daily_stats GROUP BY device").all();
+  const { results: perListing } = await env.DB.prepare("SELECT id, device, views FROM listing_views").all();
+  return json({ today, daily, total, perListing });
 }
 
 // ---------- 登入（密碼存在 Worker 的 ADMIN_PASSWORD 祕密變數） ----------
@@ -225,6 +258,7 @@ async function admin(request, env, path) {
   }
 
   if (path === "check" && method === "POST") return json(await dailyCheck(env));
+  if (path === "stats" && method === "GET") return stats(env);
 
   return json({ error: "找不到這個功能" }, 404);
 }

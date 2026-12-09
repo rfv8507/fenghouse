@@ -36,6 +36,18 @@
     </header>
 
     <main class="wrap">
+      <section class="stats" aria-labelledby="stats-h">
+        <div class="stats-head">
+          <h2 id="stats-h">觀看人數</h2>
+          <p class="hint">同一個人一天內重複來只算一次。手機包含平板。</p>
+        </div>
+        <div class="stat-cards" id="stat-cards"><p class="hint">載入中…</p></div>
+        <details class="stat-detail">
+          <summary>每日明細（近 30 天）</summary>
+          <div id="stat-chart"></div>
+        </details>
+      </section>
+
       <section class="check" id="check">
         <p id="check-text">還沒有每日檢查紀錄。</p>
         <button type="button" class="btn small" id="run-check">立即檢查</button>

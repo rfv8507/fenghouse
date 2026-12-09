@@ -61,8 +61,10 @@
   $("#logout").addEventListener("click", async () => { await api("logout", { method: "POST" }).catch(() => {}); showLogin(); });
 
   // ---- 載入與列表 ----
+  let viewsById = {};
   async function loadAll() {
-    const data = await api("listings");
+    const [data, st] = await Promise.all([api("listings"), api("stats").catch(() => null)]);
+    if (st) renderStats(st);
     statuses = data.statuses || statuses;
     listings = data.listings;
     $("#login").hidden = true; $("#app").hidden = false;
@@ -81,6 +83,48 @@
     ["fix", "上架中需修正", needsFix],
     ["ask", "上架中待確認", isPending],
   ];
+
+  // ---- 觀看人數 ----
+  const fmt = (n) => Number(n || 0).toLocaleString("zh-TW");
+  const shiftDay = (day, n) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  function renderStats(st) {
+    const byDay = {};
+    st.daily.forEach((r) => { (byDay[r.day] ||= { mobile: { visitors: 0, views: 0 }, desktop: { visitors: 0, views: 0 } })[r.device] = r; });
+    const sum = (days) => {
+      const o = { mobile: { visitors: 0, views: 0 }, desktop: { visitors: 0, views: 0 } };
+      for (let i = 0; i < days; i++) {
+        const d = byDay[shiftDay(st.today, -i)];
+        if (d) for (const k of ["mobile", "desktop"]) { o[k].visitors += d[k].visitors; o[k].views += d[k].views; }
+      }
+      return o;
+    };
+    const all = { mobile: { visitors: 0, views: 0 }, desktop: { visitors: 0, views: 0 } };
+    st.total.forEach((r) => { if (all[r.device]) all[r.device] = { visitors: r.visitors || 0, views: r.views || 0 }; });
+    const card = (label, o) => {
+      const t = o.mobile.visitors + o.desktop.visitors;
+      const pm = t ? Math.round((o.mobile.visitors / t) * 100) : 0;
+      return `<div class="stat">
+        <p class="stat-label">${label}</p>
+        <p class="stat-num">${fmt(t)}<small> 人</small></p>
+        <div class="split" aria-hidden="true"><span style="width:${pm}%"></span></div>
+        <p class="stat-dev"><span><i class="dot m"></i>手機 ${fmt(o.mobile.visitors)} 人</span><span><i class="dot d"></i>電腦 ${fmt(o.desktop.visitors)} 人</span></p>
+        <p class="stat-views">瀏覽 ${fmt(o.mobile.views + o.desktop.views)} 頁</p>
+      </div>`;
+    };
+    $("#stat-cards").innerHTML = card("今天", sum(1)) + card("近 7 天", sum(7)) + card("近 30 天", sum(30)) + card("開站以來", all);
+    const days = Array.from({ length: 30 }, (_, i) => shiftDay(st.today, i - 29));
+    const max = Math.max(1, ...days.map((d) => (byDay[d] ? byDay[d].mobile.visitors + byDay[d].desktop.visitors : 0)));
+    $("#stat-chart").innerHTML = `<div class="chart" role="img" aria-label="近 30 天每日訪客人數">${days.map((d) => {
+      const v = byDay[d] || { mobile: { visitors: 0 }, desktop: { visitors: 0 } };
+      const m = v.mobile.visitors, k = v.desktop.visitors;
+      return `<div class="bar" title="${d.slice(5).replace("-", "/")}：手機 ${m} 人，電腦 ${k} 人">
+        <span class="b-d" style="height:${(k / max) * 100}%"></span><span class="b-m" style="height:${(m / max) * 100}%"></span>
+        <em>${Number(d.slice(8))}</em></div>`;
+    }).join("")}</div>
+      <p class="legend"><span class="dot m"></span>手機<span class="dot d"></span>電腦<span class="legend-max">最高一天 ${fmt(max)} 人</span></p>`;
+    viewsById = {};
+    st.perListing.forEach((r) => { (viewsById[r.id] ||= { mobile: 0, desktop: 0 })[r.device] = r.views; });
+  }
 
   function renderCheck(c) {
     if (!c) return;
@@ -117,7 +161,7 @@
       $("#table").innerHTML = `<div class="empty">${q ? `找不到符合「${esc(q)}」的物件。` : tab === "fix" ? "目前沒有需要修正的物件。" : "這裡還沒有物件。"}</div>`;
       return;
     }
-    $("#table").innerHTML = `<div class="row head" aria-hidden="true"><span></span><span>物件</span><span>每月</span><span>狀態</span><span>問題</span><span>更新</span><span></span></div>` +
+    $("#table").innerHTML = `<div class="row head" aria-hidden="true"><span></span><span>物件</span><span>每月</span><span>瀏覽</span><span>狀態</span><span>問題</span><span>更新</span><span></span></div>` +
       rows.map(row).join("");
   }
 
@@ -127,6 +171,7 @@
     const probs = l.problems.length
       ? l.problems.map((p) => `<span class="tag ${p.startsWith("待確認") ? "ask" : "bad"}">${esc(p)}</span>`).join("")
       : `<span class="tag ok">沒有問題</span>`;
+    const vw = viewsById[l.id] || { mobile: 0, desktop: 0 };
     const upd = l.updatedAt ? new Date(l.updatedAt).toLocaleDateString("zh-TW", { month: "numeric", day: "numeric" }) : "";
     return `<div class="row ${l.status === PUBLIC ? "" : "is-off"} ${needsFix(l) ? "is-bad" : ""}" data-id="${esc(l.id)}">
       <button type="button" class="thumb" data-edit="${esc(l.id)}" aria-label="編輯 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
@@ -135,6 +180,7 @@
         <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}</p>
       </div>
       <p class="r-price">${money(monthly)}<small> 元</small></p>
+      <p class="r-views" title="手機 ${fmt(vw.mobile)} 次，電腦 ${fmt(vw.desktop)} 次">${fmt(vw.mobile + vw.desktop)}<small> 次</small></p>
       <label class="r-status"><span class="sr-only">${esc(l.id)} 的狀態</span>
         <select data-status="${esc(l.id)}">${statuses.map((s) => `<option ${s === l.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
       </label>

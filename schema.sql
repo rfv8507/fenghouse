@@ -7,3 +7,19 @@ CREATE TABLE IF NOT EXISTS listings (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS listings_status ON listings (status);
+
+-- 觀看人數：每天每種裝置（mobile 手機平板／desktop 電腦）一筆
+CREATE TABLE IF NOT EXISTS daily_stats (
+  day TEXT NOT NULL,
+  device TEXT NOT NULL,
+  visitors INTEGER NOT NULL DEFAULT 0,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, device)
+);
+-- 每間物件被看過幾次
+CREATE TABLE IF NOT EXISTS listing_views (
+  id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (id, device)
+);
