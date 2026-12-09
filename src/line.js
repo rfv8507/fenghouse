@@ -229,7 +229,7 @@ function summary(l, core, origin, { brief = false } = {}) {
   const lines = [
     brief ? "" : `${l.id}｜${l.status}`,
     `標題：${l.title || "（未填）"}`,
-    `區域：${[l.district, l.address].filter(Boolean).join(" ") || "（未填）"}`,
+    `區域：${(l.address?.includes(l.district) ? l.address : [l.district, l.address].filter(Boolean).join(" ")) || "（未填）"}`,
     `格局：${[l.layout || l.type, l.sizePing ? `${l.sizePing}坪` : "", l.floor ? `${l.floor}${l.totalFloors ? "/" + l.totalFloors : ""}樓` : "", l.building].filter(Boolean).join("・") || "（未填）"}`,
     `租金：${l.rent ? fmt(l.rent) + " 元" : "（未填）"}${Number(l.mgmtFee) > 0 ? `＋管理費 ${fmt(l.mgmtFee)} 元` : ""}`,
     `車位：${park}`,
