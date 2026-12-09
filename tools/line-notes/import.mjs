@@ -91,16 +91,23 @@ function statusOf(fields, text) {
   return { status: STATUS, statusWhy: "" };
 }
 
-// 同一間（同地址＋同標題）貼了好幾次時，只留最新的一則
+// 同一間（同地址＋同標題＋同樓層）貼了好幾次時，只留最新的一則，其他則的照片併進來
+// （例如同一棟分成兩則記事、各放不同房型的照片）
 function dedupe(items) {
-  const seen = new Map();
+  const groups = new Map();
   for (const it of items) {
     const k = `${it.data.address}|${it.data.title}|${it.data.floor}`;
-    const prev = seen.get(k);
-    if (!prev || String(it.data.listedAt || "") >= String(prev.data.listedAt || "")) {
-      if (prev) prev.duplicateOf = it;
-      seen.set(k, it);
-    } else it.duplicateOf = prev;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const keep = list.reduce((a, b) => (String(b.data.listedAt || "") > String(a.data.listedAt || "") ? b : a));
+    for (const it of list) {
+      if (it === keep) continue;
+      it.duplicateOf = keep;
+      keep.note.photos.push(...it.note.photos.filter((p) => !keep.note.photos.includes(p)));
+    }
   }
   return items;
 }
@@ -227,7 +234,7 @@ if (!notes.length) fail(`${DIR} 裡沒有記事（每則記事應該是一個資
 const items = dedupe(notes.map((note) => ({ note, ...build(note) })));
 for (const it of items) {
   if (!looksLikeListing(it.data)) it.skip = "看起來不是房源";
-  else if (it.duplicateOf) it.skip = `和 ${it.duplicateOf.note.folder} 是同一間，保留較新的那則`;
+  else if (it.duplicateOf) it.skip = `和 ${it.duplicateOf.note.folder} 是同一間，照片已併到那一則`;
 }
 writePreview(items, state);
 const ready = items.filter((x) => !x.skip);
