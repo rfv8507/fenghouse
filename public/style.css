@@ -31,11 +31,11 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---- 頁首 ---- */
 .site-header { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; }
-.header-inner { height: 96px; display: flex; align-items: center; justify-content: space-between; }
+.header-inner { height: 144px; display: flex; align-items: center; justify-content: space-between; }
 .brand { display: block; color: var(--ink); text-decoration: none; margin: 0; line-height: 0; }
-.brand img { display: block; height: 64px; width: auto; }
+.brand img { display: block; height: 120px; width: auto; }
 .header-nav { display: flex; align-items: center; gap: 32px; }
-.header-nav a { color: var(--ink); text-decoration: none; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: .06em; padding: 34px 0; border-bottom: 2px solid transparent; }
+.header-nav a { color: var(--ink); text-decoration: none; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: .06em; padding: 58px 0; border-bottom: 2px solid transparent; }
 .header-nav a.current { border-bottom-color: var(--pine); }
 .nav-icon { position: relative; display: inline-flex; }
 .nav-icon svg { width: 26px; height: 26px; fill: none; stroke: var(--ink); stroke-width: 1.6; }
@@ -180,7 +180,7 @@ main { padding-bottom: 64px; }
 .checks { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; }
 .checks li::before { content: "✓"; color: var(--pine); margin-right: 8px; }
 
-.fee-card { align-self: start; position: sticky; top: 120px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
+.fee-card { align-self: start; position: sticky; top: 168px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
 .fee-card .fee { display: none; }
 .fee-rows { margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: 14px; }
 .fee-rows div { display: flex; justify-content: space-between; }
