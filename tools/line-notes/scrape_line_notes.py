@@ -423,7 +423,9 @@ def main():
     misses = 0
     while not args.limit or done < args.limit:
         folder = out / f"{idx + 1:04d}"
-        if (folder / "note.txt").exists() and not args.redo:
+        done_file = folder / "note.txt"
+        # 已經抓過就跳過；但之前沒展開成功（還留著「顯示更多」）的要重抓
+        if done_file.exists() and not args.redo and "更多" not in done_file.read_text(encoding="utf-8"):
             idx += 1
             continue
         try:
