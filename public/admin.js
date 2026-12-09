@@ -158,6 +158,10 @@
     if (info.configured) {
       if (info.lastBadSig && (!info.lastOk || info.lastBadSig > info.lastOk))
         conn = `<span class="t-bad">${t(info.lastBadSig)} 收到 LINE 的訊息，但 Channel secret 對不上</span>：請確認 Cloudflare 裡的 LINE_CHANNEL_SECRET 和 LINE Developers「Basic settings」的 Channel secret 一樣，改完要按 Deploy。`;
+      else if (info.lastApiError && info.lastApiError.status === 401)
+        conn = `<span class="t-bad">小幫手沒辦法回訊息（${t(info.lastApiError.at)}）：Channel access token 不對</span>。請到 LINE Developers「Messaging API」最下面重新 Issue，貼到 Cloudflare 的 LINE_CHANNEL_ACCESS_TOKEN，再按 Deploy。`;
+      else if (info.lastApiError)
+        conn = `<span class="t-bad">小幫手回訊息失敗（${t(info.lastApiError.at)}，錯誤 ${info.lastApiError.status}）</span>：${esc(info.lastApiError.detail || "")}`;
       else if (info.lastOk) conn = `最近一次收到 LINE 訊息：${t(info.lastOk)}`;
       else conn = `還沒收到過 LINE 的訊息：請確認 LINE Developers 的 Webhook URL 已填好、已打開 Use webhook，並按 Verify 測試。`;
     }

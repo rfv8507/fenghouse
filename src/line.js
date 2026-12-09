@@ -33,7 +33,11 @@ async function lineApi(env, path, payload) {
     headers: { "content-type": "application/json", authorization: `Bearer ${clean(env.LINE_CHANNEL_ACCESS_TOKEN)}` },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) console.error("LINE API", path, res.status, await res.text());
+  if (!res.ok) {
+    const detail = await res.text();
+    console.error("LINE API", path, res.status, detail);
+    await stPut(env, "line:lastApiError", JSON.stringify({ at: Date.now(), status: res.status, detail: detail.slice(0, 200) })).catch(() => {});
+  } else await stDel(env, "line:lastApiError").catch(() => {});
   return res.ok;
 }
 

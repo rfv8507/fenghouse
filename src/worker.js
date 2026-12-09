@@ -291,6 +291,7 @@ async function admin(request, env, path) {
     return json({
       configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook`,
       lastOk: Number(await stGet(env, "line:lastOk")) || null, lastBadSig: Number(await stGet(env, "line:lastBadSig")) || null,
+      lastApiError: JSON.parse((await stGet(env, "line:lastApiError")) || "null"),
     });
   }
   if (path === "line/bind" && method === "POST") {
