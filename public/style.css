@@ -218,7 +218,7 @@ main { padding-bottom: 64px; }
 .cmp-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cmp-title { display: block; font-family: var(--serif); font-size: 18px; font-weight: 600; color: var(--ink); text-decoration: none; margin-bottom: 4px; }
 td.c-ok { color: var(--ok-fg); }
-td.c-ask { color: var(--ask-fg); }
+td.c-no { color: var(--no-fg); }
 
 /* ---- 比較列 ---- */
 .tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; background: var(--white); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px rgba(34, 39, 36, .08); }

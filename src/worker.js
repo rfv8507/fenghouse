@@ -11,7 +11,7 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 // 對外公開的欄位（其他欄位如房東電話、內部備註不會出現在網站上）
 const PUBLIC_FIELDS = [
   "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors",
-  "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "pending", "equipment", "includes",
+  "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "equipment", "includes",
   "status", "listedAt", "photos", "address", "description",
 ];
 

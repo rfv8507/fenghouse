@@ -338,7 +338,8 @@
   };
   function conds(l, limit = 99) {
     const ok = (l.features || []).slice(0, limit).map((t) => `<li class="cond ok"><span aria-hidden="true">✓</span>${esc(t)}</li>`);
-    const ask = (l.pending || []).map((t) => `<li class="cond ask"><span aria-hidden="true">？</span>${esc(t)}待確認</li>`);
+    // 待確認的項目一律當作「不可」，網站上不顯示
+    const ask = [];
     const park = hasParking(l) ? [`<li class="cond ok"><span aria-hidden="true">✓</span>${esc(parkingName(l))}${parkingExtra(l) ? "（另租）" : ""}</li>`] : [];
     const items = ok.concat(park, ask);
     return items.length ? `<ul class="conds">${items.join("")}</ul>` : "";
@@ -548,7 +549,7 @@
         <div class="empty-state"><strong>至少選 2 間才能比較</strong>在物件卡片按「加入比較」，最多可以選 ${MAX_COMPARE} 間。<a href="#/">去選物件</a></div>`;
       return;
     }
-    const has = (l, t) => (l.features || []).includes(t) ? "✓ 可以" : (l.pending || []).some((p) => p.includes(t.replace("可養", "").replace("有", ""))) ? "？ 待確認" : "—";
+    const has = (l, t) => ((l.features || []).includes(t) ? "✓ 可以" : "× 不可");
     const rows = [
       ["每月總額", (l) => `${money(total(l))} 元`],
       ["租金", (l) => `${money(l.rent)} 元`],
@@ -559,7 +560,7 @@
       ["坪數", (l) => (l.sizePing ? `約 ${l.sizePing} 坪` : "—")],
       ["樓層", (l) => (l.floor ? `${l.floor}／${l.totalFloors || "?"} 樓` : "—")],
       ["型態", (l) => l.building || "—"],
-      ["寵物", (l) => ((l.features || []).some((f) => f.startsWith("可養")) ? `✓ ${(l.features || []).filter((f) => f.startsWith("可養")).join("、")}` : (l.pending || []).some((p) => p.startsWith("可養")) ? "？ 待確認" : "—")],
+      ["寵物", (l) => ((l.features || []).some((f) => f.startsWith("可養")) ? `✓ ${(l.features || []).filter((f) => f.startsWith("可養")).join("、")}` : "× 不可")],
       ["車位", (l) => (!hasParking(l) ? "—" : `✓ ${parkingName(l)}`)],
       ["車位費", (l) => (hasParking(l) ? parkingFeeText(l) : "—")],
       ["租補", (l) => has(l, "可申請租補")],
@@ -571,7 +572,7 @@
       const vals = items.map(fn);
       const same = vals.every((v) => v === vals[0]);
       if (onlyDiff && same) return "";
-      const cell = (v) => `<td class="${v.startsWith("✓") ? "c-ok" : v.startsWith("？") ? "c-ask" : ""}">${esc(v)}</td>`;
+      const cell = (v) => `<td class="${v.startsWith("✓") ? "c-ok" : v.startsWith("×") ? "c-no" : ""}">${esc(v)}</td>`;
       return `<tr class="${same ? "same" : "diff"}"><th scope="row">${k}</th>${vals.map(cell).join("")}</tr>`;
     }).join("");
     views.compare.innerHTML = `<a class="back" href="#/">← 回到物件列表</a>
