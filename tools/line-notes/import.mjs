@@ -1,0 +1,237 @@
+// 把 LINE 記事本抓下來的房源（export 資料夾）整理好，先產生預覽，確認後再匯入豐找房後台。
+//
+//   node tools/line-notes/import.mjs                 只產生預覽 export/preview.html，不會上傳
+//   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
+//
+// 選項：
+//   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
+//   --site <網址>       預設 https://fenghouse.diao2437.workers.dev
+//   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
+//                       （記事裡有「自租下／自住下／禁上各大平台」就照寫的；有「已出租、已租出」算自租下）
+//   --max-photos <數量> 每間最多上傳幾張照片，預設 12
+//   --limit <數量>      這次最多匯入幾間（先小量試跑用）
+//
+// 可以重複執行：已匯入的記事會記在 import-state.json，不會重複新增；照片上傳到一半中斷，下次會接著傳。
+// 解析規則和 LINE 小幫手共用 src/parse.js（注意事項只留在內部備註，不放上網站）。
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import readline from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
+
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+const args = process.argv.slice(2);
+const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
+const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
+const SITE = opt("--site", "https://fenghouse.diao2437.workers.dev").replace(/\/$/, "");
+const STATUS = opt("--status", "上架");
+const MAX_PHOTOS = Number(opt("--max-photos", 12));
+const LIMIT = Number(opt("--limit", Infinity));
+const UPLOAD = args.includes("--upload");
+const STATE_FILE = path.join(DIR, "import-state.json");
+
+if (!STATUSES.includes(STATUS)) fail(`--status 必須是：${STATUSES.join("、")}`);
+if (!fs.existsSync(DIR)) fail(`找不到資料夾 ${DIR}，請先執行 python tools/line-notes/scrape_line_notes.py 抓記事本`);
+
+function fail(msg) { console.error(`\n✗ ${msg}\n`); process.exit(1); }
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- 讀取抓下來的記事 ----------
+function loadNotes() {
+  const notes = [];
+  for (const name of fs.readdirSync(DIR).sort()) {
+    const folder = path.join(DIR, name);
+    const textFile = path.join(folder, "note.txt");
+    if (!fs.statSync(folder).isDirectory() || !fs.existsSync(textFile)) continue;
+    const text = fs.readFileSync(textFile, "utf8").replace(/^﻿/, "").trim();
+    const meta = fs.existsSync(path.join(folder, "meta.json")) ? JSON.parse(fs.readFileSync(path.join(folder, "meta.json"), "utf8")) : {};
+    const photoDir = path.join(folder, "photos");
+    const photos = fs.existsSync(photoDir)
+      ? fs.readdirSync(photoDir).filter((f) => /\.(jpe?g|png|webp)$/i.test(f)).sort().map((f) => path.join(photoDir, f))
+      : [];
+    const key = crypto.createHash("sha1").update(text.replace(/\s+/g, "")).digest("hex").slice(0, 16);
+    const textImage = fs.existsSync(path.join(folder, "text.png")) ? `${name}/text.png` : "";
+    notes.push({ folder: name, text, meta, photos, key, textImage });
+  }
+  return notes;
+}
+
+function looksLikeListing(fields) {
+  return ["rent", "district", "layout", "address"].filter((k) => fields[k]).length >= 2;
+}
+
+function build(note) {
+  const { fields, warnings } = parseListingText(note.text);
+  const data = {
+    ...fields,
+    title: fields.title || autoTitle(fields),
+    features: fields.features || [], pending: fields.pending || [], equipment: fields.equipment || [], includes: fields.includes || [],
+    note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
+    photos: [],
+  };
+  delete data.noFeatures;
+  const problems = [];
+  if (!data.rent) problems.push("沒有租金");
+  if (!data.district) problems.push("沒有行政區");
+  if (!data.layout && !data.type) problems.push("沒有格局");
+  return { data, warnings, problems, ...statusOf(fields, note.text) };
+}
+
+// 上架與否：記事裡有寫狀態就照寫的；寫「已租出」之類的算「自租下」；都沒寫就用 --status（預設上架）
+function statusOf(fields, text) {
+  if (fields.status) return { status: fields.status, statusWhy: "記事有寫狀態" };
+  const t = text.replace(/\s/g, "");
+  for (const s of ["禁上各大平台", "自住下", "自租下"]) if (t.includes(s)) return { status: s, statusWhy: `記事裡有「${s}」` };
+  const m = t.match(/已(?:經)?(?:出租|租出|租掉|成交|下架)|租掉了|已租(?!金)/);
+  if (m) return { status: "自租下", statusWhy: `記事裡有「${m[0]}」` };
+  return { status: STATUS, statusWhy: "" };
+}
+
+// 同一間（同地址＋同標題）貼了好幾次時，只留最新的一則
+function dedupe(items) {
+  const seen = new Map();
+  for (const it of items) {
+    const k = `${it.data.address}|${it.data.title}|${it.data.floor}`;
+    const prev = seen.get(k);
+    if (!prev || String(it.data.listedAt || "") >= String(prev.data.listedAt || "")) {
+      if (prev) prev.duplicateOf = it;
+      seen.set(k, it);
+    } else it.duplicateOf = prev;
+  }
+  return items;
+}
+
+// ---------- 預覽 ----------
+function writePreview(items, state) {
+  const rows = items.map((it, i) => {
+    const d = it.data;
+    const done = state.notes[it.note.key];
+    const tag = (it.skip ? `<b class="skip">略過：${esc(it.skip)}</b>` : done?.id ? `<b class="ok">已匯入 ${esc(done.id)}</b>` : "待匯入")
+      + (it.skip ? "" : `<br>狀態：<b class="${it.status === "上架" ? "ok" : "bad"}">${esc(it.status)}</b>${it.statusWhy ? `<br><small>${esc(it.statusWhy)}</small>` : ""}`);
+    const imgs = it.note.photos.slice(0, MAX_PHOTOS).map((p) => `<img src="${esc(path.relative(DIR, p).split(path.sep).join("/"))}" loading="lazy">`).join("");
+    return `<tr class="${it.skip ? "dim" : ""}">
+<td>${i + 1}<br><small>${esc(it.note.folder)}</small></td>
+<td>${tag}<br><b>${esc(d.title)}</b><br>${esc(d.address)}<br>上架日 ${esc(d.listedAt || "")}</td>
+<td>${d.rent ? `$${Number(d.rent).toLocaleString()}` : "<b class=bad>沒有租金</b>"}<br>管理費 ${d.mgmtFee === "" ? (d.includes?.includes("管理費") ? "含" : "—") : esc(d.mgmtFee)}<br>
+${esc(d.layout || d.type || "")} ${d.sizePing ? esc(d.sizePing) + " 坪" : ""}<br>${d.floor ? `${esc(d.floor)}F / ${esc(d.totalFloors || "?")}F` : ""}</td>
+<td>${d.parking ? `${esc(d.parking)}${d.parkingFee ? `，另租 $${esc(d.parkingFee)}` : "，含在租金"}` : "沒有車位"}</td>
+<td>${esc((d.features || []).join("、"))}<br><small>設備：${esc((d.equipment || []).join("、")) || "—"}</small></td>
+<td><pre>${esc(d.description || "")}</pre></td>
+<td>${it.note.textImage ? `<img class=src src="${esc(it.note.textImage)}">` : ""}</td>
+<td>${[...it.problems, ...it.warnings].map((w) => `<div class=bad>${esc(w)}</div>`).join("")}</td>
+<td>${it.note.photos.length} 張${it.note.photos.length > MAX_PHOTOS ? `（只傳前 ${MAX_PHOTOS} 張）` : ""}<div class=imgs>${imgs}</div></td>
+<td><details><summary>原文</summary><pre>${esc(it.note.text)}</pre></details></td></tr>`;
+  }).join("\n");
+  const ok = items.filter((x) => !x.skip).length;
+  const html = `<!doctype html><meta charset="utf-8"><title>LINE 記事本搬移預覽</title>
+<style>body{font:14px system-ui,"Microsoft JhengHei",sans-serif;margin:16px;color:#222}table{border-collapse:collapse;width:100%}
+td{border-top:1px solid #ddd;padding:8px;vertical-align:top}pre{white-space:pre-wrap;margin:0;font:12px/1.5 inherit;max-width:320px}
+.imgs{display:flex;flex-wrap:wrap;gap:4px;max-width:260px}.imgs img{width:60px;height:60px;object-fit:cover;border-radius:4px}
+.src{width:220px;border:1px solid #ccc}.bad{color:#b3261e}.ok{color:#1b6e3a}.skip{color:#888}.dim{opacity:.55}small{color:#777}</style>
+<h1>LINE 記事本搬移預覽</h1>
+<p>共 ${items.length} 則記事，會匯入 ${ok} 間（${items.filter((x) => !x.skip && x.status === "上架").length} 間上架，其他依記事內容設為下架狀態）。紅字是需要補的資料，匯入後也可以在後台或用 LINE 小幫手修改。</p>
+<table>${rows}</table>`;
+  fs.writeFileSync(path.join(DIR, "preview.html"), html);
+}
+
+// ---------- 上傳 ----------
+async function askPassword() {
+  if (process.env.FENGHOUSE_PASSWORD) return process.env.FENGHOUSE_PASSWORD;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl._writeToOutput = (s) => { if (s.includes("後台密碼")) rl.output.write(s); };
+  const pw = await new Promise((r) => rl.question("請輸入豐找房後台密碼：", r));
+  rl.close();
+  process.stdout.write("\n");
+  return pw.trim();
+}
+
+async function login() {
+  const res = await fetch(`${SITE}/api/admin/login`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: await askPassword() }),
+  });
+  if (!res.ok) fail(`登入失敗：${(await res.json().catch(() => ({}))).error || res.status}`);
+  const cookie = (res.headers.get("set-cookie") || "").split(";")[0];
+  if (!cookie.startsWith("fzf_admin=")) fail("登入後沒有拿到登入憑證");
+  return cookie;
+}
+
+async function api(cookie, method, p, body, type = "application/json") {
+  const res = await fetch(`${SITE}/api/admin/${p}`, {
+    method, headers: { cookie, "content-type": type }, body: type === "application/json" && body ? JSON.stringify(body) : body,
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(out.error || out.detail || `HTTP ${res.status}`), { status: res.status, detail: out.detail });
+  return out;
+}
+
+const MIME = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
+
+async function upload(items, state) {
+  const cookie = await login();
+  const saveState = () => fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
+  let created = 0, photos = 0;
+  for (const it of items) {
+    if (it.skip) continue;
+    if (created >= LIMIT) break;
+    const st = (state.notes[it.note.key] ||= { folder: it.note.folder, photos: [] });
+    if (!st.id) {
+      const res = await api(cookie, "POST", "listings", { ...it.data, status: it.status });
+      st.id = res.listing.id;
+      saveState();
+      created++;
+      console.log(`✓ ${st.id}  ${it.data.title}`);
+    }
+    const want = it.note.photos.slice(0, MAX_PHOTOS);
+    if (st.photos.length >= want.length && st.photosSaved) continue;
+    for (const file of want.slice(st.photos.length)) {
+      const buf = fs.readFileSync(file);
+      if (buf.length > 5 * 1024 * 1024) { console.log(`  ⚠ ${path.basename(file)} 超過 5 MB，略過`); st.photos.push(null); continue; }
+      try {
+        const res = await api(cookie, "POST", "photos", buf, MIME[path.extname(file).toLowerCase()] || "image/jpeg");
+        st.photos.push(res.url);
+        photos++;
+        saveState();
+      } catch (err) {
+        saveState();
+        console.log(`\n✗ 照片上傳失敗：${err.message}${err.detail ? `（${err.detail}）` : ""}`);
+        console.log("  Cloudflare 免費方案每天最多存 1,000 張照片（台灣時間早上 8 點重置）。");
+        console.log("  已經傳好的都記下來了，明天再執行一次同樣的指令，會從這裡接著傳。");
+        return report(created, photos);
+      }
+    }
+    // 照片網址寫回物件
+    const current = (await api(cookie, "GET", "listings")).listings.find((l) => l.id === st.id);
+    if (current) {
+      const urls = [...new Set([...(current.photos || []), ...st.photos.filter(Boolean)])];
+      await api(cookie, "PUT", `listings/${st.id}`, { ...current, photos: urls, status: current.status });
+      st.photosSaved = true;
+      saveState();
+      console.log(`  📷 ${st.id} ${urls.length} 張照片`);
+    }
+  }
+  report(created, photos);
+}
+
+function report(created, photos) {
+  console.log(`\n這次新增 ${created} 間、上傳 ${photos} 張照片。到後台看看：${SITE}/admin.html\n`);
+}
+
+// ---------- 主程式 ----------
+const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) : { notes: {} };
+const notes = loadNotes();
+if (!notes.length) fail(`${DIR} 裡沒有記事（每則記事應該是一個資料夾，裡面有 note.txt）`);
+const items = dedupe(notes.map((note) => ({ note, ...build(note) })));
+for (const it of items) {
+  if (!looksLikeListing(it.data)) it.skip = "看起來不是房源";
+  else if (it.duplicateOf) it.skip = `和 ${it.duplicateOf.note.folder} 是同一間，保留較新的那則`;
+}
+writePreview(items, state);
+const ready = items.filter((x) => !x.skip);
+console.log(`讀到 ${notes.length} 則記事，可匯入 ${ready.length} 間，${ready.filter((x) => x.problems.length).length} 間缺資料。`);
+console.log(`預覽：${path.join(DIR, "preview.html")}`);
+if (UPLOAD) await upload(items, state);
+else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");

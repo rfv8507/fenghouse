@@ -1,0 +1,444 @@
+"""
+LINE 電腦版「記事本」房源抓取（一次性搬家用）
+
+把群組記事本裡每一則記事的文字和照片存到 export 資料夾，之後用 import.mjs 匯入豐找房後台。
+LINE 記事本的文字不能複製，所以程式會截圖、再用 Windows 內建的文字辨識（OCR）讀出文字；
+截圖（text.png）會一起留著，方便核對辨識結果。
+
+準備（只要做一次）：
+    py -m pip install -r tools/line-notes/requirements.txt
+
+使用：
+    1. 在 LINE 電腦版打開群組 →「記事本」（會跳出一個直長的小視窗），視窗不要縮小
+    2. 先試 3 則：  py tools/line-notes/scrape_line_notes.py --limit 3
+    3. 沒問題再全部：py tools/line-notes/scrape_line_notes.py
+       中斷後再執行會從沒抓完的那則接著抓（已經有 note.txt 的會跳過）
+
+執行時滑鼠會自己動，請不要碰滑鼠和鍵盤。要中止：把滑鼠快速移到螢幕「左上角」。
+
+選項：
+    --limit N        最多抓 N 則
+    --start N        從第 N 則開始（第 1 則是最上面、最新的那則）
+    --max-photos N   每則最多存幾張照片，預設 12（網站免費方案每天只能存 1,000 張）
+    --no-photos      只抓文字
+    --out 資料夾      輸出位置，預設 tools/line-notes/export
+"""
+
+import argparse
+import asyncio
+import ctypes
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+# 讓座標用實際像素（要在 pyautogui / pywinauto 之前設定）
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+try:
+    import pyautogui
+    import winocr
+    from PIL import Image, ImageGrab, ImageOps
+    from pywinauto import Desktop
+except ImportError as e:
+    print(f"缺少套件：{e.name}\n請先執行：py -m pip install -r tools/line-notes/requirements.txt")
+    sys.exit(1)
+
+HERE = Path(__file__).resolve().parent
+pyautogui.FAILSAFE = True  # 滑鼠移到左上角就停止
+pyautogui.PAUSE = 0.05
+
+OCR_LANG = "zh-Hant-TW"
+VIEWER_TITLE = re.compile(r"\((\d+)\s*/\s*(\d+)\)\s*$")
+SAVE_TITLE = re.compile(r"^(另存新檔|另存為|Save As)")
+
+
+class Stop(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 視窗與清單
+def find_notes_window():
+    for w in Desktop(backend="uia").windows():
+        try:
+            names = {b.window_text() for b in w.descendants(control_type="Button")}
+        except Exception:
+            continue
+        if "記事本" in names and "相簿" in names and "建立記事本" in names:
+            return w
+    return None
+
+
+def note_list(win):
+    lists = win.descendants(control_type="List")
+    if not lists:
+        raise Stop("找不到記事列表。請確認記事本視窗停在「記事本」分頁。")
+    return max(lists, key=lambda l: l.rectangle().height())
+
+
+def note_items(lst):
+    """記事本列表裡的每一則記事（搜尋框那一列比較矮，不算）"""
+    return [c for c in lst.children() if c.element_info.control_type == "Button" and c.rectangle().height() > 90]
+
+
+def rect(el):
+    r = el.rectangle()
+    return r.left, r.top, r.right, r.bottom
+
+
+def grab(l, t, r, b):
+    return ImageGrab.grab(bbox=(l, t, r, b), all_screens=True)
+
+
+def wheel(lst, notches):
+    l, t, r, b = rect(lst)
+    pyautogui.moveTo((l + r) // 2, (t + b) // 2)
+    pyautogui.scroll(int(-120 * notches))
+    time.sleep(0.45)
+
+
+def scroll_item_to(win, idx, target_top, tol=40):
+    """捲動列表，讓第 idx 則記事的上緣停在螢幕的 target_top 附近。回傳 (清單, 記事)"""
+    lst = note_list(win)
+    last = None
+    for _ in range(80):
+        items = note_items(lst)
+        while idx >= len(items):  # 還沒載入：往下捲到底讓 LINE 載入更多
+            before = len(items)
+            wheel(lst, 10)
+            items = note_items(lst)
+            if len(items) == before:
+                wheel(lst, 10)
+                items = note_items(lst)
+                if len(items) == before:
+                    return lst, None
+        item = items[idx]
+        top = item.rectangle().top
+        d = top - target_top
+        if abs(d) <= tol:
+            return lst, item
+        if last is not None and top == last:  # 已經捲到頭了
+            return lst, item
+        last = top
+        notches = max(0.25, min(8, abs(d) / 120))
+        wheel(lst, notches if d > 0 else -notches)
+    return lst, items[idx]
+
+
+# ---------------------------------------------------------------- 文字辨識
+def ocr(img):
+    """Windows 內建 OCR。深色底先反白、放大兩倍比較準。回傳 [(文字, (l, t, r, b)), ...]（原圖座標）"""
+    g = ImageOps.invert(img.convert("L"))
+    g = g.resize((g.width * 2, g.height * 2), Image.LANCZOS).convert("RGB")
+    try:
+        res = asyncio.run(winocr.recognize_pil(g, OCR_LANG))
+    except Exception as e:
+        raise Stop(
+            f"文字辨識失敗：{e}\n"
+            "可能是 Windows 還沒安裝「中文(台灣)」的文字辨識：\n"
+            "  以系統管理員開 PowerShell，執行：\n"
+            '  Add-WindowsCapability -Online -Name "Language.OCR~~~zh-TW~0.0.1.0"'
+        )
+    lines = []
+    for line in res.lines:
+        words = list(line.words)
+        if not words:
+            continue
+        xs = [w.bounding_rect.x for w in words]
+        ys = [w.bounding_rect.y for w in words]
+        x2 = [w.bounding_rect.x + w.bounding_rect.width for w in words]
+        y2 = [w.bounding_rect.y + w.bounding_rect.height for w in words]
+        lines.append((tidy(line.text), (min(xs) / 2, min(ys) / 2, max(x2) / 2, max(y2) / 2)))
+    lines.sort(key=lambda x: (x[1][1], x[1][0]))
+    # 同一列被拆成好幾段時接回去
+    merged = []
+    for text, box in lines:
+        if merged and abs(merged[-1][1][1] - box[1]) < 8:
+            pt, pb = merged[-1]
+            parts = sorted([(pb[0], pt), (box[0], text)])
+            merged[-1] = ("".join(x[1] for x in parts), (min(pb[0], box[0]), min(pb[1], box[1]), max(pb[2], box[2]), max(pb[3], box[3])))
+        else:
+            merged.append((text, box))
+    return merged
+
+
+def tidy(s):
+    # Windows OCR 會在中文字之間加空白，拿掉（英文單字之間的空白保留）
+    s = re.sub(r"(?<=[^\x00-\x7F]) +| +(?=[^\x00-\x7F])", "", s)
+    return s.replace(" :", ":").strip()
+
+
+# ---------------------------------------------------------------- 照片區
+def photo_grid_top(img, start):
+    """從 start 往下找照片牆的上緣（大片不是底色的區域）。找不到回傳 None"""
+    w, h = img.size
+    px = img.convert("RGB").load()
+    bg = px[6, min(h - 1, start)]
+    run = 0
+    for y in range(start, h):
+        diff = 0
+        n = 0
+        for x in range(20, w - 20, 6):
+            n += 1
+            p = px[x, y]
+            if max(abs(p[0] - bg[0]), abs(p[1] - bg[1]), abs(p[2] - bg[2])) > 28:
+                diff += 1
+        if diff / n > 0.6:
+            run += 1
+            if run >= 25:
+                return y - run + 1
+        else:
+            run = 0
+    return None
+
+
+def find_viewer():
+    for w in Desktop(backend="uia").windows():
+        try:
+            if VIEWER_TITLE.search(w.window_text() or ""):
+                return w
+        except Exception:
+            pass
+    return None
+
+
+def find_save_dialog():
+    for w in Desktop(backend="win32").windows():
+        try:
+            if SAVE_TITLE.match(w.window_text() or "") and w.class_name() == "#32770":
+                return w
+        except Exception:
+            pass
+    return None
+
+
+def wait(fn, timeout=4.0, step=0.2):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(step)
+    return None
+
+
+def save_current_photo(viewer, path, debug_dir):
+    l, t, r, b = rect(viewer)
+    pyautogui.moveTo((l + r) // 2, (t + b) // 2)  # 滑鼠移進去，工具列才會出現
+    time.sleep(0.4)
+    pyautogui.click(r - 30, t + 50)  # 右上角的「下載」鈕
+    dlg = wait(find_save_dialog, 3)
+    if not dlg:
+        pyautogui.hotkey("ctrl", "s")
+        dlg = wait(find_save_dialog, 3)
+    if not dlg:
+        grab(l, t, r, b).save(debug_dir / "viewer.png")
+        raise Stop(f"按了下載鈕但沒有出現「另存新檔」視窗。照片檢視器的截圖存在 {debug_dir / 'viewer.png'}，請傳給 Claude。")
+    try:  # 檔名欄位（新版對話框的編號是 1001）
+        edit = Desktop(backend="uia").window(handle=dlg.handle).child_window(auto_id="1001", control_type="Edit").wrapper_object()
+    except Exception:
+        edit = dlg.child_window(class_name="Edit", found_index=0).wrapper_object()
+    edit.set_edit_text(str(path))
+    time.sleep(0.2)
+    edit.type_keys("{ENTER}")
+    if not wait(lambda: path.exists() and path.stat().st_size > 0, 10):
+        raise Stop(f"照片沒有存成功：{path}")
+    time.sleep(0.3)
+
+
+def shrink(src, dst):
+    """縮成長邊 1600、JPG 品質 82（大約 200～400 KB），網站載入快、也省空間"""
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((1600, 1600))
+        im.save(dst, "JPEG", quality=82, optimize=True)
+
+
+def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
+    lst = note_list(win)
+    lt = rect(lst)[1]
+    lst, item = scroll_item_to(win, idx, lt + 120 - grid_offset)
+    l, t, r, b = rect(item)
+    y = t + grid_offset + 40
+    if not (rect(lst)[1] < y < rect(lst)[3]):
+        raise Stop("捲動後看不到照片，請把記事本視窗拉高一點再試。")
+    pyautogui.click(l + 40, y)
+    viewer = wait(find_viewer, 6)
+    if not viewer:
+        print("   （點了照片但沒有打開檢視器，這則略過照片）")
+        return 0
+    total = int(VIEWER_TITLE.search(viewer.window_text()).group(2))
+    want = min(total, max_photos)
+    photo_dir = folder / "photos"
+    tmp_dir = folder / "_raw"
+    photo_dir.mkdir(exist_ok=True)
+    tmp_dir.mkdir(exist_ok=True)
+    saved = 0
+    try:
+        for k in range(1, want + 1):
+            title = viewer.window_text()
+            cur = int(VIEWER_TITLE.search(title).group(1))
+            raw = tmp_dir / f"{k:02d}.jpg"
+            if raw.exists():
+                raw.unlink()
+            save_current_photo(viewer, raw, debug_dir)
+            shrink(raw, photo_dir / f"{k:02d}.jpg")
+            raw.unlink()
+            saved += 1
+            if k == want:
+                break
+            # 下一張：先按鍵盤右鍵，沒反應就點右邊的箭頭
+            vl, vt, vr, vb = rect(viewer)
+            pyautogui.moveTo((vl + vr) // 2, (vt + vb) // 2)
+            pyautogui.press("right")
+            nxt = lambda: (m := VIEWER_TITLE.search(viewer.window_text() or "")) and int(m.group(1)) != cur
+            if not wait(nxt, 2):
+                pyautogui.click(vr - 40, (vt + vb) // 2)
+                if not wait(nxt, 2):
+                    print(f"   （切不到下一張，這則存了 {saved} 張）")
+                    break
+    finally:
+        try:
+            viewer.close()
+        except Exception:
+            pass
+        wait(lambda: find_viewer() is None, 3)
+        try:
+            tmp_dir.rmdir()
+        except OSError:
+            pass
+    return saved
+
+
+# ---------------------------------------------------------------- 一則記事
+def capture_note(win, idx, folder, args, debug_dir):
+    lst = note_list(win)
+    L = rect(lst)
+    lst, item = scroll_item_to(win, idx, L[1] + 8)
+    if item is None:
+        return None
+
+    # 1. 展開「顯示更多」：點第一行文字，記事會變高；如果反而變矮（收起來了）就再點一次
+    h0 = item.rectangle().height()
+    l, t, r, b = rect(item)
+    pyautogui.click(l + 60, t + 62)
+    time.sleep(0.8)
+    lst, item = scroll_item_to(win, idx, L[1] + 8)
+    if item.rectangle().height() < h0:
+        l, t, r, b = rect(item)
+        pyautogui.click(l + 60, t + 62)
+        time.sleep(0.8)
+        lst, item = scroll_item_to(win, idx, L[1] + 8)
+
+    # 2. 由上往下截圖拼成一張，直到看到照片牆或記事結尾
+    l, t, r, b = rect(item)
+    height = b - t
+    canvas = Image.new("RGB", (r - l, height))
+    covered = 0
+    grid = None
+    for _ in range(30):
+        l, t, r, b = rect(item)
+        L = rect(lst)
+        vt, vb = max(t, L[1]), min(b, L[3])
+        if vb - vt < 20:
+            break
+        canvas.paste(grab(l, vt, r, vb), (0, vt - t))
+        covered = max(covered, vb - t)
+        grid = photo_grid_top(canvas.crop((0, 0, r - l, covered)), 50)
+        if grid is not None or covered >= height:
+            break
+        lst, item = scroll_item_to(win, idx, L[1] + 8 - (covered - 150))
+    text_bottom = grid if grid is not None else covered
+    text_img = canvas.crop((0, 0, canvas.width, text_bottom))
+
+    # 3. 辨識文字（第一列是發文者）
+    lines = ocr(text_img)
+    author = next((s for s, bx in lines if bx[1] < 50), "")
+    body = [s for s, bx in lines if bx[1] >= 45]
+    # 沒有照片的記事，最後會帶到「昨天 下午 11:19」這種時間和按讚列，拿掉
+    while body and (re.fullmatch(r"[\d\s]*", body[-1]) or re.search(r"(上午|下午|昨天|今天|\d+/\d+)\s*\d{1,2}:\d{2}$", body[-1])):
+        body.pop()
+    text = "\n".join(body).strip()
+
+    folder.mkdir(parents=True, exist_ok=True)
+    text_img.save(folder / "text.png")
+    meta = {"index": idx + 1, "author": author, "photos": 0, "capturedAt": time.strftime("%Y-%m-%d %H:%M")}
+
+    # 4. 照片
+    if grid is not None and not args.no_photos:
+        meta["photos"] = download_photos(win, idx, grid, folder, args.max_photos, debug_dir)
+
+    (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "note.txt").write_text(text + "\n", encoding="utf-8")  # 最後才寫，代表這則完成
+    return text, meta
+
+
+# ---------------------------------------------------------------- 主程式
+def main():
+    ap = argparse.ArgumentParser(description="抓 LINE 電腦版記事本的房源")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--max-photos", type=int, default=12)
+    ap.add_argument("--no-photos", action="store_true")
+    ap.add_argument("--out", default=str(HERE / "export"))
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    debug_dir = out / "_debug"
+    debug_dir.mkdir(exist_ok=True)
+
+    win = find_notes_window()
+    if not win:
+        print("找不到 LINE 記事本視窗。請在 LINE 電腦版打開群組 →「記事本」，再執行一次。")
+        return 1
+    try:
+        win.restore()
+    except Exception:
+        pass
+    win.set_focus()
+    print("找到記事本視窗。5 秒後開始，期間請不要碰滑鼠鍵盤（要中止就把滑鼠移到左上角）…")
+    time.sleep(5)
+
+    idx = args.start - 1
+    done = 0
+    misses = 0
+    while not args.limit or done < args.limit:
+        folder = out / f"{idx + 1:04d}"
+        if (folder / "note.txt").exists():
+            idx += 1
+            continue
+        try:
+            res = capture_note(win, idx, folder, args, debug_dir)
+        except Stop as e:
+            print(f"\n✗ 第 {idx + 1} 則停止：{e}")
+            return 1
+        except pyautogui.FailSafeException:
+            print("\n已中止（滑鼠移到左上角）。再執行一次會接著抓。")
+            return 1
+        if res is None:
+            misses += 1
+            if misses >= 2:
+                break
+            continue
+        text, meta = res
+        first = next((x for x in text.splitlines() if "地址" in x or "房號" in x), text.splitlines()[0] if text else "（沒有文字）")
+        print(f"✓ {idx + 1:4d}  {meta['author'][:8]:8s}  照片 {meta['photos']:2d} 張  {first[:40]}")
+        done += 1
+        idx += 1
+
+    print(f"\n完成，這次抓了 {done} 則，存在 {out}")
+    print("下一步：node tools/line-notes/import.mjs   （會產生預覽 preview.html）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
