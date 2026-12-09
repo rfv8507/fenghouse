@@ -135,9 +135,9 @@ def scroll_item_to(win, idx, target_top, tol=40):
 
 # ---------------------------------------------------------------- 文字辨識
 def ocr(img):
-    """Windows 內建 OCR。深色底先反白、放大兩倍比較準。回傳 [(文字, (l, t, r, b)), ...]（原圖座標）"""
+    """Windows 內建 OCR。深色底先反白、放大三倍比較準。回傳 [(文字, (l, t, r, b)), ...]（原圖座標）"""
     g = ImageOps.invert(img.convert("L"))
-    g = g.resize((g.width * 2, g.height * 2), Image.LANCZOS).convert("RGB")
+    g = g.resize((g.width * 3, g.height * 3), Image.LANCZOS).convert("RGB")
     try:
         res = asyncio.run(winocr.recognize_pil(g, OCR_LANG))
     except Exception as e:
@@ -156,7 +156,7 @@ def ocr(img):
         ys = [w.bounding_rect.y for w in words]
         x2 = [w.bounding_rect.x + w.bounding_rect.width for w in words]
         y2 = [w.bounding_rect.y + w.bounding_rect.height for w in words]
-        lines.append((tidy(line.text), (min(xs) / 2, min(ys) / 2, max(x2) / 2, max(y2) / 2)))
+        lines.append((tidy(line.text), (min(xs) / 3, min(ys) / 3, max(x2) / 3, max(y2) / 3)))
     lines.sort(key=lambda x: (x[1][1], x[1][0]))
     # 同一列被拆成好幾段時接回去
     merged = []
@@ -326,17 +326,25 @@ def capture_note(win, idx, folder, args, debug_dir):
     if item is None:
         return None
 
-    # 1. 展開「顯示更多」：點第一行文字，記事會變高；如果反而變矮（收起來了）就再點一次
-    h0 = item.rectangle().height()
-    l, t, r, b = rect(item)
-    pyautogui.click(l + 60, t + 62)
-    time.sleep(0.8)
-    lst, item = scroll_item_to(win, idx, L[1] + 8)
-    if item.rectangle().height() < h0:
+    # 1. 展開「顯示更多」：用文字辨識找到那幾個字，點它，確認記事變高
+    for attempt in range(3):
         l, t, r, b = rect(item)
-        pyautogui.click(l + 60, t + 62)
-        time.sleep(0.8)
-        lst, item = scroll_item_to(win, idx, L[1] + 8)
+        L = rect(lst)
+        vt, vb = max(t, L[1]), min(b, L[3])
+        shot = grab(l, vt, r, vb)
+        grid = photo_grid_top(shot, 50)
+        more = [bx for s_, bx in ocr(shot.crop((0, 0, shot.width, grid or shot.height))) if re.search(r"更多|示更|顯示", s_)]
+        if not more:
+            break
+        bx = more[-1]
+        h0 = item.rectangle().height()
+        win.set_focus()
+        pyautogui.click(l + int(bx[2]) - 18 - attempt * 12, vt + int((bx[1] + bx[3]) / 2))
+        if wait(lambda: note_items(note_list(win))[idx].rectangle().height() > h0 + 10, 3, 0.3):
+            break
+    else:
+        print("   （這則展開不了，只抓到前幾行）")
+    lst, item = scroll_item_to(win, idx, L[1] + 8)
 
     # 2. 由上往下截圖拼成一張，直到看到照片牆或記事結尾
     l, t, r, b = rect(item)
