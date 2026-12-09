@@ -45,7 +45,15 @@
     const direct = contactItems({ withForm: false });
     const card = $("[data-contact]");
     card.hidden = !direct;
-    card.innerHTML = direct ? `<h2>想直接聊聊？</h2><div class="contact-row"><ul>${direct}</ul>${qrBlock()}</div>${lineAddBtn()}` : "";
+    card.innerHTML = direct ? `<div class="advisor">
+        <img class="advisor-photo" src="assets/advisor.jpg" alt="豐找房租屋顧問" width="480" height="600">
+        <div>
+          <h2>你的租屋顧問</h2>
+          <p class="advisor-note">表單送出後由我親自跟你聯絡。想先問問題，也可以直接找我。</p>
+          <ul>${direct}</ul>
+        </div>
+      </div>${qrBlock() ? `<div class="advisor-qr">${qrBlock()}</div>` : ""}${lineAddBtn()}` : "";
+    $$("[data-line-link]").forEach((a) => { if (cfg.lineContactUrl) { a.href = cfg.lineContactUrl; a.hidden = false; } });
     if (!cfg.consultFormUrl) { $$('[href="#/consult"]').forEach((a) => a.closest("li, aside, a").hidden = true); }
   }
 
