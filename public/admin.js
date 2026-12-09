@@ -1,0 +1,347 @@
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const money = (n) => (n === "" || n == null ? "—" : Number(n).toLocaleString("zh-TW"));
+
+  // 選項清單（和前台篩選一致）
+  const OPTS = {
+    type: ["整層住家", "獨立套房", "分租套房", "雅房", "車位", "其他"],
+    building: ["公寓", "電梯大樓", "透天厝", "別墅"],
+    gender: ["男女皆可", "限男", "限女"],
+    parking: [["", "沒有車位"], "平面式", "機械式上層", "機械式下層", "機械式平移"],
+    features: ["可養貓", "可養寵物", "可開伙", "有電梯", "有陽台", "近捷運", "近公車", "高樓層", "可短租", "可申請租補", "可入籍", "免服務費"],
+    equipment: ["冷氣", "洗衣機", "冰箱", "熱水器", "天然瓦斯", "網路", "床", "衣櫃", "沙發", "第四台"],
+    includes: ["管理費", "水費", "電費", "網路費", "瓦斯費", "清潔費"],
+  };
+  const PUBLIC = "上架";
+  let statuses = ["上架", "自租下", "自住下", "禁上各大平台"];
+  let listings = [];
+  let tab = "all";
+  let editing = null; // 正在編輯的物件（新增時為 {}）
+  let photos = [];
+  let dirty = false;
+
+  // ---- API ----
+  async function api(path, opts = {}) {
+    const res = await fetch(`/api/admin/${path}`, {
+      credentials: "same-origin",
+      ...opts,
+      headers: opts.body && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : opts.headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && path !== "login") { showLogin(); throw new Error("請重新登入"); }
+    if (!res.ok) throw new Error(data.error || `發生錯誤（${res.status}）`);
+    return data;
+  }
+
+  const toastEl = $("#toast");
+  let toastTimer;
+  function toast(msg, bad = false) {
+    toastEl.textContent = msg;
+    toastEl.classList.toggle("bad", bad);
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 3200);
+  }
+
+  // ---- 登入 ----
+  function showLogin() { $("#app").hidden = true; $("#login").hidden = false; $("#pw").focus(); }
+  $("#login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#login-error").textContent = "";
+    const btn = e.submitter; btn.disabled = true;
+    try {
+      await api("login", { method: "POST", body: JSON.stringify({ password: $("#pw").value }) });
+      $("#pw").value = "";
+      await loadAll();
+    } catch (err) { $("#login-error").textContent = err.message; }
+    btn.disabled = false;
+  });
+  $("#logout").addEventListener("click", async () => { await api("logout", { method: "POST" }).catch(() => {}); showLogin(); });
+
+  // ---- 載入與列表 ----
+  async function loadAll() {
+    const data = await api("listings");
+    statuses = data.statuses || statuses;
+    listings = data.listings;
+    $("#login").hidden = true; $("#app").hidden = false;
+    renderCheck(data.lastCheck);
+    fillDatalists();
+    render();
+  }
+
+  // 只有「上架中」的物件出錯才算需要修正（下架的不會出現在網站上）
+  const needsFix = (l) => l.status === PUBLIC && l.problems.some((p) => !p.startsWith("待確認"));
+  const isPending = (l) => l.status === PUBLIC && l.problems.some((p) => p.startsWith("待確認"));
+  const TABS = [
+    ["all", "全部", () => true],
+    ["on", "上架中", (l) => l.status === PUBLIC],
+    ["off", "已下架", (l) => l.status !== PUBLIC],
+    ["fix", "上架中需修正", needsFix],
+    ["ask", "上架中待確認", isPending],
+  ];
+
+  function renderCheck(c) {
+    if (!c) return;
+    const t = new Date(c.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const bad = c.issues.filter((i) => i.problems.some((p) => !p.startsWith("待確認"))).length;
+    $("#check-text").innerHTML = `上次檢查 ${esc(t)}：上架中 ${c.online} 間，已下架 ${c.offline} 間。` +
+      (bad ? `<strong class="t-bad">${bad} 間上架中的物件需要修正。</strong>` : `<strong class="t-ok">上架中的物件都沒有錯誤。</strong>`);
+    $("#check").classList.toggle("has-bad", bad > 0);
+  }
+  $("#run-check").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try { renderCheck(await api("check", { method: "POST" })); toast("檢查完成"); } catch (err) { toast(err.message, true); }
+    e.target.disabled = false;
+  });
+
+  function fillDatalists() {
+    const uniq = (k) => [...new Set(listings.map((l) => l[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+    $("#districts").innerHTML = uniq("district").map((v) => `<option value="${esc(v)}">`).join("");
+    $("#mrts").innerHTML = uniq("mrt").map((v) => `<option value="${esc(v)}">`).join("");
+  }
+
+  function render() {
+    $("#tabs").innerHTML = TABS.map(([k, label, fn]) => {
+      const n = listings.filter(fn).length;
+      return `<button type="button" role="tab" data-tab="${k}" aria-selected="${tab === k}" class="${k === "fix" && n ? "warn" : ""}">${label}<span>${n}</span></button>`;
+    }).join("");
+    const q = $("#q").value.trim().toLowerCase();
+    const fn = TABS.find((t) => t[0] === tab)[2];
+    const rows = listings
+      .filter(fn)
+      .filter((l) => !q || [l.id, l.title, l.address, l.district, l.mrt].join(" ").toLowerCase().includes(q))
+      .sort((a, b) => Number(needsFix(b)) - Number(needsFix(a)) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    if (!rows.length) {
+      $("#table").innerHTML = `<div class="empty">${q ? `找不到符合「${esc(q)}」的物件。` : tab === "fix" ? "目前沒有需要修正的物件。" : "這裡還沒有物件。"}</div>`;
+      return;
+    }
+    $("#table").innerHTML = `<div class="row head" aria-hidden="true"><span></span><span>物件</span><span>每月</span><span>狀態</span><span>問題</span><span>更新</span><span></span></div>` +
+      rows.map(row).join("");
+  }
+
+  function row(l) {
+    const cover = l.photos && l.photos[0];
+    const monthly = Number(l.rent || 0) + Number(l.mgmtFee || 0);
+    const probs = l.problems.length
+      ? l.problems.map((p) => `<span class="tag ${p.startsWith("待確認") ? "ask" : "bad"}">${esc(p)}</span>`).join("")
+      : `<span class="tag ok">沒有問題</span>`;
+    const upd = l.updatedAt ? new Date(l.updatedAt).toLocaleDateString("zh-TW", { month: "numeric", day: "numeric" }) : "";
+    return `<div class="row ${l.status === PUBLIC ? "" : "is-off"} ${needsFix(l) ? "is-bad" : ""}" data-id="${esc(l.id)}">
+      <button type="button" class="thumb" data-edit="${esc(l.id)}" aria-label="編輯 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
+      <div class="r-main">
+        <button type="button" class="r-title" data-edit="${esc(l.id)}">${esc(l.title || "（沒有標題）")}</button>
+        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}</p>
+      </div>
+      <p class="r-price">${money(monthly)}<small> 元</small></p>
+      <label class="r-status"><span class="sr-only">${esc(l.id)} 的狀態</span>
+        <select data-status="${esc(l.id)}">${statuses.map((s) => `<option ${s === l.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      </label>
+      <div class="r-probs">${probs}</div>
+      <p class="r-upd">${esc(upd)}</p>
+      <button type="button" class="btn small" data-edit="${esc(l.id)}">編輯</button>
+    </div>`;
+  }
+
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); } });
+  $("#q").addEventListener("input", render);
+  $("#table").addEventListener("click", (e) => { const b = e.target.closest("[data-edit]"); if (b) openEditor(listings.find((l) => l.id === b.dataset.edit)); });
+
+  // 在列表直接改狀態
+  $("#table").addEventListener("change", async (e) => {
+    const sel = e.target.closest("[data-status]");
+    if (!sel) return;
+    const id = sel.dataset.status;
+    const l = listings.find((x) => x.id === id);
+    const prev = l.status;
+    sel.disabled = true;
+    try {
+      const { listing } = await api(`listings/${encodeURIComponent(id)}/status`, { method: "PATCH", body: JSON.stringify({ status: sel.value }) });
+      Object.assign(l, listing, { problems: l.problems });
+      toast(sel.value === PUBLIC ? `${id} 已上架，網站上看得到了` : `${id} 已改成「${sel.value}」，網站上不再顯示`);
+      render();
+    } catch (err) { sel.value = prev; sel.disabled = false; toast(err.message, true); }
+  });
+
+  // ---- 編輯 ----
+  const dlg = $("#editor");
+  const f = $("#edit-form");
+
+  function buildEditorOptions() {
+    $$("select[data-opts]", f).forEach((sel) => {
+      const list = OPTS[sel.dataset.opts];
+      sel.innerHTML = (sel.dataset.opts === "parking" ? "" : `<option value="">未填</option>`) +
+        list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}">${esc(t)}</option>`; }).join("");
+    });
+    $$("[data-pick]", f).forEach((box) => {
+      box.innerHTML = OPTS[box.dataset.pick].map((v) =>
+        `<label class="chip"><input type="checkbox" name="${box.dataset.pick}" value="${esc(v)}"><span>${esc(v)}</span></label>`).join("");
+    });
+  }
+
+  function openEditor(l) {
+    editing = l || {};
+    const isNew = !l;
+    f.reset();
+    $("#ed-title").textContent = isNew ? "新增物件" : `編輯 ${l.id}`;
+    $("#ed-view").hidden = isNew;
+    $("#ed-view").href = isNew ? "#" : `/#/${encodeURIComponent(l.id)}`;
+    $("#ed-danger").hidden = isNew;
+    $("#ed-delete-confirm").hidden = true; $("#ed-delete").hidden = false;
+    $("#ed-error").textContent = "";
+    f.elements.namedItem("id").readOnly = !isNew;
+    const v = { city: "台中市", status: PUBLIC, listedAt: new Date().toISOString().slice(0, 10), ...editing };
+    for (const el of f.elements) {
+      if (!el.name || el.type === "file") continue;
+      if (el.type === "checkbox" && el.name === "rooftop") el.checked = !!v.rooftop;
+      else if (el.type === "checkbox") el.checked = (v[el.name] || []).includes(el.value);
+      else if (el.name === "pending") el.value = (v.pending || []).join("、");
+      else el.value = v[el.name] ?? "";
+    }
+    $("#ed-status").innerHTML = statuses.map((s) =>
+      `<label><input type="radio" name="status" value="${esc(s)}" ${s === v.status ? "checked" : ""}><span>${esc(s)}</span></label>`).join("");
+    photos = [...(v.photos || [])];
+    renderPhotos();
+    updateProblems();
+    dirty = false;
+    dlg.showModal();
+    dlg.querySelector(".ed-body").scrollTop = 0;
+  }
+
+  function collect() {
+    const fd = new FormData(f);
+    const out = {};
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "rooms", "layout", "sizePing", "floor", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
+      out[k] = (fd.get(k) ?? "").toString().trim();
+    out.rooftop = f.elements.namedItem("rooftop").checked;
+    for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);
+    out.pending = (fd.get("pending") || "").split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
+    out.photos = photos;
+    return out;
+  }
+
+  // 和伺服器同一套檢查，邊改邊看
+  function problemsOf(l) {
+    const out = [];
+    if (!l.title) out.push("缺少標題");
+    if (!(Number(l.rent) > 0)) out.push("租金未填或不正確");
+    if (!l.district) out.push("缺少行政區");
+    if (!l.layout && !l.type) out.push("缺少格局或類型");
+    if (!l.photos || !l.photos.length) out.push("沒有照片");
+    if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
+    if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
+    return out;
+  }
+  function updateProblems() {
+    const p = problemsOf(collect());
+    const box = $("#ed-problems");
+    box.hidden = !p.length;
+    box.innerHTML = p.map((m) => `<span class="tag ${m.startsWith("待確認") ? "ask" : "bad"}">${esc(m)}</span>`).join("");
+  }
+  f.addEventListener("input", () => { dirty = true; updateProblems(); });
+  f.addEventListener("change", () => { dirty = true; updateProblems(); });
+
+  function close() {
+    if (dirty && !$("#ed-close-warn")) {
+      const w = document.createElement("span");
+      w.id = "ed-close-warn"; w.className = "close-warn";
+      w.innerHTML = `還沒儲存，確定要關閉？ <button type="button" class="link" id="ed-close-yes">不儲存，關閉</button>`;
+      $(".ed-foot").prepend(w);
+      $("#ed-close-yes").onclick = () => { w.remove(); dirty = false; dlg.close(); };
+      return;
+    }
+    $("#ed-close-warn")?.remove();
+    dlg.close();
+  }
+  $$("[data-close]", dlg).forEach((b) => b.addEventListener("click", close));
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
+  dlg.addEventListener("close", () => $("#ed-close-warn")?.remove());
+
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = collect();
+    const isNew = !editing.id;
+    const btn = $("#ed-save"); btn.disabled = true; btn.textContent = "儲存中…";
+    $("#ed-error").textContent = "";
+    try {
+      const { listing } = isNew
+        ? await api("listings", { method: "POST", body: JSON.stringify(body) })
+        : await api(`listings/${encodeURIComponent(editing.id)}`, { method: "PUT", body: JSON.stringify(body) });
+      dirty = false;
+      dlg.close();
+      await loadAll();
+      toast(isNew ? `已新增 ${listing.id}` : `${listing.id} 已儲存，網站同步更新`);
+    } catch (err) { $("#ed-error").textContent = err.message; }
+    btn.disabled = false; btn.textContent = "儲存";
+  });
+
+  $("#ed-delete").addEventListener("click", () => { $("#ed-delete").hidden = true; $("#ed-delete-confirm").hidden = false; });
+  $("#ed-delete-no").addEventListener("click", () => { $("#ed-delete").hidden = false; $("#ed-delete-confirm").hidden = true; });
+  $("#ed-delete-yes").addEventListener("click", async () => {
+    try {
+      await api(`listings/${encodeURIComponent(editing.id)}`, { method: "DELETE" });
+      dirty = false; dlg.close();
+      toast(`已刪除 ${editing.id}`);
+      await loadAll();
+    } catch (err) { $("#ed-error").textContent = err.message; }
+  });
+
+  // ---- 照片 ----
+  function renderPhotos() {
+    $("#ed-photos").innerHTML = photos.length
+      ? photos.map((p, i) => `<figure class="ph ${i ? "" : "cover"}">
+          <img src="${esc(p)}" alt="照片 ${i + 1}">
+          ${i ? "" : `<figcaption>封面</figcaption>`}
+          <div class="ph-tools">
+            ${i ? `<button type="button" data-ph="cover" data-i="${i}">設為封面</button>` : ""}
+            ${i ? `<button type="button" data-ph="left" data-i="${i}" aria-label="往前移">←</button>` : ""}
+            ${i < photos.length - 1 ? `<button type="button" data-ph="right" data-i="${i}" aria-label="往後移">→</button>` : ""}
+            <button type="button" data-ph="del" data-i="${i}" class="del">刪除</button>
+          </div>
+        </figure>`).join("")
+      : `<p class="no-ph">還沒有照片</p>`;
+  }
+  $("#ed-photos").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ph]");
+    if (!b) return;
+    const i = Number(b.dataset.i);
+    const act = b.dataset.ph;
+    if (act === "cover") photos.unshift(photos.splice(i, 1)[0]);
+    if (act === "left") [photos[i - 1], photos[i]] = [photos[i], photos[i - 1]];
+    if (act === "right") [photos[i + 1], photos[i]] = [photos[i], photos[i + 1]];
+    if (act === "del") photos.splice(i, 1);
+    dirty = true; renderPhotos(); updateProblems();
+  });
+
+  // 上傳前縮到長邊 1600px 的 JPEG
+  async function shrink(file) {
+    const img = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+  }
+  $("#ed-upload").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    for (const [n, file] of files.entries()) {
+      toast(`上傳照片 ${n + 1}／${files.length}…`);
+      try {
+        const blob = await shrink(file);
+        const res = await fetch("/api/admin/photos", { method: "POST", body: blob, headers: { "content-type": "image/jpeg" }, credentials: "same-origin" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "上傳失敗");
+        photos.push(data.url);
+        dirty = true; renderPhotos(); updateProblems();
+      } catch (err) { toast(`${file.name}：${err.message}`, true); }
+    }
+    toast("照片已加入，記得按儲存");
+  });
+
+  $("#add").addEventListener("click", () => openEditor(null));
+
+  buildEditorOptions();
+  loadAll().catch(() => {});
+})();

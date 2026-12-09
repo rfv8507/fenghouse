@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>豐找房｜台中租屋</title>
+  <meta name="description" content="豐找房，陪你一起找好房。台中租屋，屋主直租，每天更新可租物件。">
+  <meta name="theme-color" content="#F7F6F2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#/">豐找房</a>
+      <nav class="header-nav" aria-label="主選單">
+        <a href="#/" data-nav="list">租屋搜尋</a>
+        <a href="#/saved" data-nav="saved" class="nav-icon" aria-label="我的收藏">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg>
+          <span id="saved-n" class="nav-badge"></span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero" id="hero">
+    <div class="wrap">
+      <h1>在台中，<br>找一間適合你的房。</h1>
+      <form id="filters" class="search" autocomplete="off" role="search">
+        <div class="pop" data-pop="area">
+          <button type="button" class="pop-btn" aria-expanded="false">區域</button>
+          <div class="pop-panel" role="group" aria-label="區域">
+            <label class="field"><span>縣市</span><select name="city"><option value="">全部縣市</option></select></label>
+            <label class="field"><span>行政區</span><select name="district"><option value="">全部行政區</option></select></label>
+            <label class="field"><span>捷運站</span><select name="mrt"><option value="">不限</option></select></label>
+          </div>
+        </div>
+        <div id="pop-row" class="pop-row"></div>
+        <button type="button" class="pop-btn more-btn" id="open-more">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          更多篩選<span id="more-n"></span>
+        </button>
+        <button type="submit" class="s-btn">搜尋房源</button>
+      </form>
+    </div>
+  </section>
+
+  <main id="app" class="wrap">
+    <section id="list-view">
+      <div class="result-bar">
+        <h2 id="list-title" class="list-title">最新物件</h2>
+        <p id="count" class="count"></p>
+        <label class="sort">
+          <span>排序</span>
+          <select name="sort" form="filters">
+            <option value="new">最新上架</option>
+            <option value="totalAsc">月付由低到高</option>
+            <option value="totalDesc">月付由高到低</option>
+            <option value="sizeDesc">坪數由大到小</option>
+          </select>
+        </label>
+      </div>
+      <div id="active" class="active-tags"></div>
+      <div id="grid" class="grid" aria-live="polite"></div>
+    </section>
+
+    <section id="detail-view" class="detail" hidden></section>
+    <section id="compare-view" class="compare" hidden></section>
+  </main>
+
+  <div id="compare-tray" class="tray" hidden>
+    <div class="wrap tray-inner">
+      <div id="tray-items" class="tray-items"></div>
+      <a href="#/compare" class="primary-btn" id="tray-go">開始比較</a>
+    </div>
+  </div>
+
+  <div id="more" class="modal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="more-title">
+      <div class="modal-head">
+        <button type="button" id="more-close" class="icon-btn" aria-label="關閉">×</button>
+        <h2 id="more-title">更多篩選</h2>
+      </div>
+      <div class="modal-body">
+        <section class="more-row">
+          <h3>關鍵字</h3>
+          <input class="text-input" type="search" name="q" form="filters" placeholder="路名、捷運站或物件編號">
+        </section>
+        <div id="more-body"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="more-clear" class="text-btn">清除全部</button>
+        <button type="button" id="more-apply" class="primary-btn">查看物件</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <p class="brand">豐找房</p>
+        <p>陪你一起找好房。物件資訊以實際看屋為準。</p>
+      </div>
+      <div class="footer-side">
+        <a id="footer-line" href="#" hidden target="_blank" rel="noopener">LINE 聯絡我們</a>
+        <p id="updated"></p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

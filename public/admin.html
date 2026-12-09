@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>豐找房 管理後台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <!-- 登入 -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <p class="brand">豐找房</p>
+      <h1>管理後台</h1>
+      <label for="pw">密碼</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <button type="submit" class="btn primary">登入</button>
+    </form>
+  </main>
+
+  <!-- 後台主畫面 -->
+  <div id="app" hidden>
+    <header class="top">
+      <div class="top-inner">
+        <p class="brand">豐找房 <span>後台</span></p>
+        <nav>
+          <a href="/" target="_blank" rel="noopener">查看網站</a>
+          <button type="button" id="logout" class="link">登出</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="check" id="check">
+        <p id="check-text">還沒有每日檢查紀錄。</p>
+        <button type="button" class="btn small" id="run-check">立即檢查</button>
+      </section>
+
+      <div class="toolbar">
+        <div class="tabs" role="tablist" id="tabs"></div>
+        <div class="tool-right">
+          <input type="search" id="q" placeholder="搜尋編號、標題、地址" aria-label="搜尋物件">
+          <button type="button" class="btn primary" id="add">新增物件</button>
+        </div>
+      </div>
+
+      <div class="table" id="table" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <!-- 編輯物件 -->
+  <dialog id="editor" class="editor">
+    <form id="edit-form" method="dialog" novalidate>
+      <header class="ed-head">
+        <button type="button" class="icon-btn" data-close aria-label="關閉">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+        </button>
+        <h2 id="ed-title">編輯物件</h2>
+        <a id="ed-view" href="#" target="_blank" rel="noopener">網站上的頁面</a>
+      </header>
+      <div class="ed-body">
+        <div class="ed-problems" id="ed-problems" hidden></div>
+
+        <fieldset>
+          <legend>狀態</legend>
+          <div class="seg" id="ed-status"></div>
+          <p class="hint">選「上架」以外的狀態，網站上就不會顯示這間。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>照片</legend>
+          <div class="photos" id="ed-photos"></div>
+          <label class="btn upload">
+            加入照片
+            <input type="file" id="ed-upload" accept="image/*" multiple hidden>
+          </label>
+          <p class="hint">第一張是封面。照片上傳前會自動縮小。</p>
+        </fieldset>
+
+        <fieldset class="grid">
+          <legend>基本資料</legend>
+          <label class="span2">標題<input name="title" required></label>
+          <label>物件編號<input name="id" placeholder="留空會自動編號"></label>
+          <label>上架日期<input name="listedAt" type="date"></label>
+          <label>類型<select name="type" data-opts="type"></select></label>
+          <label>型態<select name="building" data-opts="building"></select></label>
+          <label>縣市<input name="city"></label>
+          <label>行政區<input name="district" list="districts"></label>
+          <label>捷運站<input name="mrt" list="mrts"></label>
+          <label>性別限制<select name="gender" data-opts="gender"></select></label>
+          <label class="span2">地址<input name="address"></label>
+        </fieldset>
+
+        <fieldset class="grid">
+          <legend>格局與坪數</legend>
+          <label>房數<input name="rooms" type="number" min="0" inputmode="numeric"></label>
+          <label>格局<input name="layout" placeholder="例如 2房2廳1衛"></label>
+          <label>坪數<input name="sizePing" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label>樓層<input name="floor" type="number" inputmode="numeric"></label>
+          <label>總樓層<input name="totalFloors" type="number" min="1" inputmode="numeric"></label>
+          <label class="check-line"><input name="rooftop" type="checkbox">頂樓加蓋</label>
+        </fieldset>
+
+        <fieldset class="grid">
+          <legend>費用</legend>
+          <label>租金（元／月）<input name="rent" type="number" min="0" step="100" inputmode="numeric" required></label>
+          <label>管理費（元／月）<input name="mgmtFee" type="number" min="0" step="100" inputmode="numeric" placeholder="沒有就留空"></label>
+          <label>車位<select name="parking" data-opts="parking"></select></label>
+          <label>車位另租（元／月）<input name="parkingFee" type="number" min="0" step="100" inputmode="numeric" placeholder="含在租金內就留空"></label>
+          <p class="hint span2">車位可以不租、要另外付錢的，才填金額（就是記事本裡車位後面括號寫的價錢）。沒寫就代表含在租金內。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>特色</legend>
+          <div class="pick" data-pick="features"></div>
+          <label class="full">待確認項目<input name="pending" placeholder="用頓號分隔，例如 可養貓、可入籍"></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>設備</legend>
+          <div class="pick" data-pick="equipment"></div>
+        </fieldset>
+
+        <fieldset>
+          <legend>租金包含</legend>
+          <div class="pick" data-pick="includes"></div>
+        </fieldset>
+
+        <fieldset>
+          <legend>介紹</legend>
+          <label class="full">物件介紹（會顯示在網站上）<textarea name="description" rows="5"></textarea></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>內部資料（不會顯示在網站上）</legend>
+          <label class="full">房東聯絡方式<input name="landlord"></label>
+          <label class="full">備註<textarea name="note" rows="3"></textarea></label>
+        </fieldset>
+
+        <div class="danger" id="ed-danger">
+          <button type="button" class="btn ghost-danger" id="ed-delete">刪除這間物件</button>
+          <span id="ed-delete-confirm" hidden>
+            確定要刪除？照片也會一起刪掉。
+            <button type="button" class="btn danger-btn" id="ed-delete-yes">刪除</button>
+            <button type="button" class="link" id="ed-delete-no">取消</button>
+          </span>
+        </div>
+      </div>
+      <footer class="ed-foot">
+        <p class="form-error" id="ed-error" role="alert"></p>
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn primary" id="ed-save">儲存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <datalist id="districts"></datalist>
+  <datalist id="mrts"></datalist>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="admin.js"></script>
+</body>
+</html>

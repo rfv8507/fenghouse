@@ -1,0 +1,23 @@
+// 豐找房 Cloudflare Worker 設定
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fenghouse",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/photos/*"]
+  },
+  // 物件資料庫
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fenghouse", "database_id": "2c6c78c2-eb02-4c9e-802f-126238070272" }
+  ],
+  // 照片與每日檢查結果
+  "kv_namespaces": [
+    { "binding": "PHOTOS", "id": "638125996b5e4c88804c1d9dae4770aa" }
+  ],
+  // 每天台灣時間 03:00 檢查物件
+  "triggers": { "crons": ["0 19 * * *"] },
+  "observability": { "enabled": true }
+}

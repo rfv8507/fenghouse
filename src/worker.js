@@ -1,0 +1,249 @@
+// 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
+// 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
+
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+// 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
+const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
+const PUBLIC_STATUS = "上架";
+const SESSION_DAYS = 14;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+// 對外公開的欄位（其他欄位如房東電話、內部備註不會出現在網站上）
+const PUBLIC_FIELDS = [
+  "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors",
+  "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "pending", "equipment", "includes",
+  "status", "listedAt", "photos", "address", "description",
+];
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    try {
+      if (p === "/api/listings" && request.method === "GET") return publicListings(env);
+      if (p.startsWith("/photos/") && request.method === "GET") return getPhoto(env, p.slice(8));
+      if (p === "/api/admin/login" && request.method === "POST") return login(request, env);
+      if (p === "/api/admin/logout" && request.method === "POST") return logout();
+      if (p.startsWith("/api/admin/")) {
+        if (!(await isAuthed(request, env))) return json({ error: "請先登入" }, 401);
+        return admin(request, env, p.slice("/api/admin/".length));
+      }
+      if (p.startsWith("/api/")) return json({ error: "找不到這個網址" }, 404);
+      return env.ASSETS.fetch(request);
+    } catch (err) {
+      console.error(err);
+      return json({ error: "伺服器發生錯誤，請稍後再試", detail: String(err?.message || err) }, 500);
+    }
+  },
+
+  // 每天台灣時間 03:00（UTC 19:00）執行：檢查所有物件並記錄結果
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(dailyCheck(env));
+  },
+};
+
+// ---------- 共用 ----------
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+async function readAll(env) {
+  const { results } = await env.DB.prepare("SELECT id, data, status, created_at, updated_at FROM listings").all();
+  return results.map((r) => ({ ...JSON.parse(r.data), id: r.id, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at }));
+}
+
+async function readOne(env, id) {
+  const r = await env.DB.prepare("SELECT id, data, status, created_at, updated_at FROM listings WHERE id = ?").bind(id).first();
+  return r ? { ...JSON.parse(r.data), id: r.id, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+}
+
+// 檢查一筆物件有沒有問題，回傳中文說明清單
+export function problemsOf(l) {
+  const out = [];
+  if (!l.title) out.push("缺少標題");
+  if (!(Number(l.rent) > 0)) out.push("租金未填或不正確");
+  if (!l.district) out.push("缺少行政區");
+  if (!l.layout && !l.type) out.push("缺少格局或類型");
+  if (!l.photos || l.photos.length === 0) out.push("沒有照片");
+  if (!STATUSES.includes(l.status)) out.push(`狀態「${l.status || "空白"}」不在清單中`);
+  if (l.mgmtFee && !(Number(l.mgmtFee) >= 0)) out.push("管理費不是數字");
+  if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
+  if (l.parking && !PARKING_TYPES.includes(l.parking)) out.push(`車位類型「${l.parking}」不在清單中`);
+  if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
+  return out;
+}
+const isBlocking = (msg) => !msg.startsWith("待確認");
+
+function clean(input) {
+  const s = (v) => (v == null ? "" : String(v).trim());
+  const n = (v) => (v === "" || v == null || isNaN(Number(v)) ? "" : Number(v));
+  const arr = (v) => (Array.isArray(v) ? v : String(v || "").split(/[,，、\n]/)).map((x) => String(x).trim()).filter(Boolean);
+  return {
+    title: s(input.title), city: s(input.city) || "台中市", district: s(input.district), mrt: s(input.mrt),
+    address: s(input.address), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
+    sizePing: n(input.sizePing), floor: n(input.floor), totalFloors: n(input.totalFloors), building: s(input.building),
+    rooftop: !!input.rooftop, gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
+    parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
+    parkingFee: PARKING_TYPES.includes(s(input.parking)) ? n(input.parkingFee) : "",
+    features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),
+    description: s(input.description), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
+    listedAt: s(input.listedAt) || new Date().toISOString().slice(0, 10),
+  };
+}
+
+async function nextId(env) {
+  const { results } = await env.DB.prepare("SELECT id FROM listings").all();
+  const nums = results.map((r) => Number(String(r.id).replace(/\D/g, ""))).filter((x) => x > 0);
+  const next = (nums.length ? Math.max(...nums) : 100) + 1;
+  return `A${next}`;
+}
+
+// ---------- 公開 ----------
+async function publicListings(env) {
+  const all = await readAll(env);
+  const listings = all
+    .filter((l) => l.status === PUBLIC_STATUS && !problemsOf(l).some((m) => isBlocking(m) && m !== "沒有照片"))
+    .map((l) => Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]])));
+  return json({ generatedAt: new Date().toISOString(), listings }, 200, { "cache-control": "public, max-age=60" });
+}
+
+async function getPhoto(env, key) {
+  if (!/^[\w-]+\.(jpg|webp|png)$/.test(key)) return new Response("Not found", { status: 404 });
+  const { value, metadata } = await env.PHOTOS.getWithMetadata(`photo:${key}`, { type: "arrayBuffer" });
+  if (!value) return new Response("Not found", { status: 404 });
+  return new Response(value, {
+    headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=31536000, immutable" },
+  });
+}
+
+// ---------- 登入（密碼存在 Worker 的 ADMIN_PASSWORD 祕密變數） ----------
+const enc = new TextEncoder();
+async function hmac(secret, msg) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(msg));
+  return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/[+/=]/g, (c) => ({ "+": "-", "/": "_", "=": "" }[c]));
+}
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+const sessionSecret = (env) => `${env.SESSION_SECRET || ""}|${env.ADMIN_PASSWORD || ""}`;
+
+async function login(request, env) {
+  if (!env.ADMIN_PASSWORD) return json({ error: "尚未設定後台密碼（ADMIN_PASSWORD）" }, 500);
+  const body = await request.json().catch(() => ({}));
+  const ok = safeEqual(await hmac("pw", String(body.password || "")), await hmac("pw", env.ADMIN_PASSWORD));
+  if (!ok) {
+    await new Promise((r) => setTimeout(r, 800));
+    return json({ error: "密碼不正確" }, 401);
+  }
+  const exp = Date.now() + SESSION_DAYS * 864e5;
+  const token = `${exp}.${await hmac(sessionSecret(env), String(exp))}`;
+  return json({ ok: true }, 200, {
+    "set-cookie": `fzf_admin=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`,
+  });
+}
+function logout() {
+  return json({ ok: true }, 200, { "set-cookie": "fzf_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" });
+}
+async function isAuthed(request, env) {
+  if (!env.ADMIN_PASSWORD) return false;
+  const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)fzf_admin=([^;]+)/);
+  if (!m) return false;
+  const [exp, sig] = m[1].split(".");
+  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  return safeEqual(sig, await hmac(sessionSecret(env), exp));
+}
+
+// ---------- 管理 API ----------
+async function admin(request, env, path) {
+  const method = request.method;
+  const now = new Date().toISOString();
+
+  if (path === "listings" && method === "GET") {
+    const all = await readAll(env);
+    const meta = await env.PHOTOS.get("meta:lastCheck", { type: "json" });
+    return json({ statuses: STATUSES, lastCheck: meta, listings: all.map((l) => ({ ...l, problems: problemsOf(l) })) });
+  }
+
+  if (path === "listings" && method === "POST") {
+    const body = await request.json();
+    const id = String(body.id || "").trim() || (await nextId(env));
+    if (!/^[\w-]{1,20}$/.test(id)) return json({ error: "物件編號只能用英文、數字與 -" }, 400);
+    if (await readOne(env, id)) return json({ error: `物件編號 ${id} 已經存在` }, 409);
+    const status = STATUSES.includes(body.status) ? body.status : PUBLIC_STATUS;
+    const data = clean(body);
+    await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, JSON.stringify(data), status, now, now).run();
+    return json({ ok: true, listing: await readOne(env, id) }, 201);
+  }
+
+  const m = path.match(/^listings\/([\w-]+)(\/status)?$/);
+  if (m) {
+    const id = m[1];
+    const existing = await readOne(env, id);
+    if (!existing) return json({ error: `找不到物件 ${id}` }, 404);
+
+    if (m[2] && method === "PATCH") {
+      const { status } = await request.json();
+      if (!STATUSES.includes(status)) return json({ error: `狀態必須是：${STATUSES.join("、")}` }, 400);
+      await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, now, id).run();
+      return json({ ok: true, listing: await readOne(env, id) });
+    }
+    if (!m[2] && method === "PUT") {
+      const body = await request.json();
+      const status = STATUSES.includes(body.status) ? body.status : existing.status;
+      const data = clean(body);
+      // 舊照片若被移除，一併刪掉檔案
+      const removed = (existing.photos || []).filter((u) => !data.photos.includes(u) && u.startsWith("/photos/"));
+      await env.DB.prepare("UPDATE listings SET data = ?, status = ?, updated_at = ? WHERE id = ?")
+        .bind(JSON.stringify(data), status, now, id).run();
+      await Promise.all(removed.map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
+      return json({ ok: true, listing: await readOne(env, id) });
+    }
+    if (!m[2] && method === "DELETE") {
+      await env.DB.prepare("DELETE FROM listings WHERE id = ?").bind(id).run();
+      await Promise.all((existing.photos || []).filter((u) => u.startsWith("/photos/")).map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
+      return json({ ok: true });
+    }
+  }
+
+  if (path === "photos" && method === "POST") {
+    const type = request.headers.get("content-type") || "";
+    const ext = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png" }[type];
+    if (!ext) return json({ error: "只接受 JPG、WebP、PNG 照片" }, 415);
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength > MAX_PHOTO_BYTES) return json({ error: "照片超過 5 MB，請先縮小" }, 413);
+    const key = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    await env.PHOTOS.put(`photo:${key}`, buf, { metadata: { type } });
+    return json({ ok: true, url: `/photos/${key}` }, 201);
+  }
+
+  if (path === "check" && method === "POST") return json(await dailyCheck(env));
+
+  return json({ error: "找不到這個功能" }, 404);
+}
+
+// ---------- 每日檢查 ----------
+async function dailyCheck(env) {
+  const all = await readAll(env);
+  const issues = all
+    .filter((l) => l.status === PUBLIC_STATUS)
+    .map((l) => ({ id: l.id, title: l.title, problems: problemsOf(l) }))
+    .filter((x) => x.problems.length);
+  const summary = {
+    at: new Date().toISOString(),
+    total: all.length,
+    online: all.filter((l) => l.status === PUBLIC_STATUS).length,
+    offline: all.filter((l) => l.status !== PUBLIC_STATUS).length,
+    issues,
+  };
+  await env.PHOTOS.put("meta:lastCheck", JSON.stringify(summary));
+  // 第三階段：在這裡用 LINE 推播 summary 給你
+  return summary;
+}

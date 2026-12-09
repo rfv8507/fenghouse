@@ -1,0 +1,2 @@
+ADMIN_PASSWORD="換成本機測試用的密碼"
+SESSION_SECRET="隨便一串長字"
