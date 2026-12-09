@@ -198,9 +198,17 @@ main { padding-bottom: 64px; }
 .fee-card .code { margin-top: 14px; font-size: 13px; color: var(--stone); text-align: center; }
 .mobile-cta { display: none; }
 
-.lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(20, 24, 22, .94); display: grid; place-items: center; cursor: pointer; }
-.lightbox img { max-width: 92vw; max-height: 84vh; border-radius: 4px; }
-.lb-count { position: absolute; top: 20px; left: 0; right: 0; text-align: center; color: #fff; font-size: 14px; }
+.lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(20, 24, 22, .94); display: grid; place-items: center; }
+.lightbox img { max-width: calc(100vw - 160px); max-height: 84vh; border-radius: 4px; user-select: none; }
+.lb-count { position: absolute; top: 22px; left: 0; right: 0; text-align: center; color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.lb-nav, .lb-close { position: absolute; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; }
+.lb-nav:hover, .lb-close:hover { background: rgba(255, 255, 255, .24); }
+.lb-nav:focus-visible, .lb-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.lb-nav { top: 50%; width: 52px; height: 52px; margin-top: -26px; }
+.lb-prev { left: 24px; }
+.lb-next { right: 24px; }
+.lb-close { top: 14px; right: 16px; width: 44px; height: 44px; }
+.lb-nav svg, .lb-close svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---- 比較 ---- */
 .page-title { font-family: var(--serif); font-size: 32px; margin: 0; }
@@ -322,6 +330,10 @@ body.has-tray main { padding-bottom: 120px; }
   body.on-detail main { padding-bottom: 96px; }
   .back { margin: 12px 0; }
   .gallery-wrap { margin: 0 -20px; }
+  .lightbox img { max-width: 100vw; max-height: 78vh; border-radius: 0; }
+  .lb-nav { width: 44px; height: 44px; margin-top: -22px; background: rgba(0, 0, 0, .35); }
+  .lb-prev { left: 8px; }
+  .lb-next { right: 8px; }
   .gallery, .gallery.n1, .gallery.n2, .gallery.n3 {
     display: flex; aspect-ratio: auto; gap: 0; border-radius: 0; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
   }

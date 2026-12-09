@@ -222,7 +222,6 @@
       if (e.key !== "Escape") return;
       $$(".pop").forEach((p) => p.classList.remove("open"));
       closeMore();
-      $(".lightbox")?.remove();
     });
     document.addEventListener("input", (e) => {
       if (e.target.dataset.range) {
@@ -526,18 +525,57 @@
     document.title = `${l.title}｜豐找房`;
   }
 
+  // 看大圖：左右箭頭、鍵盤 ← →、手機左右滑都能切換；Esc、右上角 ×、點黑色背景關閉
   function openLightbox(photos, i) {
+    $(".lightbox")?.remove();
+    const n = photos.length;
+    const opener = document.activeElement;
     const box = document.createElement("div");
     box.className = "lightbox";
     box.setAttribute("role", "dialog");
-    box.innerHTML = `<img src="${esc(photos[i])}" alt=""><span class="lb-count">${i + 1} / ${photos.length}　點一下看下一張</span>`;
-    box.addEventListener("click", () => {
-      i += 1;
-      if (i >= photos.length) return box.remove();
-      $("img", box).src = photos[i];
-      $(".lb-count", box).textContent = `${i + 1} / ${photos.length}　點一下看下一張`;
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "照片");
+    const arrow = (dir, label, d) => `<button type="button" class="lb-nav lb-${dir}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
+    box.innerHTML = `<img src="${esc(photos[i])}" alt="">
+      <span class="lb-count" aria-live="polite">${i + 1} / ${n}</span>
+      <button type="button" class="lb-close" aria-label="關閉"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      ${n > 1 ? arrow("prev", "上一張", "M15 5l-7 7 7 7") + arrow("next", "下一張", "M9 5l7 7-7 7") : ""}`;
+    const img = $("img", box);
+    const show = (k) => {
+      i = (k + n) % n;
+      img.src = photos[i];
+      $(".lb-count", box).textContent = `${i + 1} / ${n}`;
+      [photos[(i + 1) % n], photos[(i - 1 + n) % n]].forEach((src) => { new Image().src = src; });
+    };
+    const close = () => {
+      box.remove();
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      opener?.focus?.();
+    };
+    const onKey = (e) => {
+      if (e.key === "ArrowRight") { e.preventDefault(); if (n > 1) show(i + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); if (n > 1) show(i - 1); }
+      else if (e.key === "Escape") close();
+    };
+    box.addEventListener("click", (e) => {
+      if (e.target.closest(".lb-prev")) show(i - 1);
+      else if (e.target.closest(".lb-next")) show(i + 1);
+      else if (e.target.closest(".lb-close") || e.target === box) close();
     });
+    let x0 = null;
+    box.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    box.addEventListener("touchend", (e) => {
+      if (x0 == null || n < 2) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      if (Math.abs(dx) > 40) show(dx < 0 ? i + 1 : i - 1);
+      x0 = null;
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
     document.body.appendChild(box);
+    $(".lb-close", box).focus();
+    show(i);
   }
 
   // ---- 比較頁 ----
