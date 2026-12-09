@@ -31,14 +31,15 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---- 頁首 ---- */
 .site-header { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; }
-.header-inner { height: 84px; display: flex; align-items: center; justify-content: space-between; }
-.brand { font-family: var(--serif); font-weight: 700; font-size: 40px; line-height: 1; letter-spacing: .1em; color: var(--ink); text-decoration: none; margin: 0; }
+.header-inner { height: 96px; display: flex; align-items: center; justify-content: space-between; }
+.brand { display: block; color: var(--ink); text-decoration: none; margin: 0; line-height: 0; }
+.brand img { display: block; height: 64px; width: auto; }
 .header-nav { display: flex; align-items: center; gap: 32px; }
-.header-nav a { color: var(--ink); text-decoration: none; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: .06em; padding: 28px 0; border-bottom: 2px solid transparent; }
+.header-nav a { color: var(--ink); text-decoration: none; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: .06em; padding: 34px 0; border-bottom: 2px solid transparent; }
 .header-nav a.current { border-bottom-color: var(--pine); }
 .nav-icon { position: relative; display: inline-flex; }
 .nav-icon svg { width: 26px; height: 26px; fill: none; stroke: var(--ink); stroke-width: 1.6; }
-.nav-badge:not(:empty) { position: absolute; top: 14px; right: -10px; background: var(--pine); color: var(--white); font-family: var(--sans); font-size: 11px; line-height: 18px; min-width: 18px; text-align: center; border-radius: 9px; padding: 0 4px; }
+.nav-badge:not(:empty) { position: absolute; top: calc(50% - 22px); right: -10px; background: var(--pine); color: var(--white); font-family: var(--sans); font-size: 11px; line-height: 18px; min-width: 18px; text-align: center; border-radius: 9px; padding: 0 4px; }
 
 /* ---- 首頁主視覺與搜尋 ---- */
 .hero {
@@ -179,7 +180,7 @@ main { padding-bottom: 64px; }
 .checks { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; }
 .checks li::before { content: "✓"; color: var(--pine); margin-right: 8px; }
 
-.fee-card { align-self: start; position: sticky; top: 108px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
+.fee-card { align-self: start; position: sticky; top: 120px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
 .fee-card .fee { display: none; }
 .fee-rows { margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: 14px; }
 .fee-rows div { display: flex; justify-content: space-between; }
@@ -232,7 +233,8 @@ body.has-tray main { padding-bottom: 120px; }
 /* ---- 頁尾 ---- */
 .site-footer { border-top: 1px solid var(--line); color: var(--stone); font-size: 14px; }
 .footer-inner { display: flex; justify-content: space-between; gap: 24px; padding-top: 32px; padding-bottom: 40px; flex-wrap: wrap; }
-.site-footer .brand { font-size: 30px; margin-bottom: 10px; }
+.site-footer .brand { margin-bottom: 12px; }
+.site-footer .brand img { height: 52px; }
 .footer-contact { display: flex; gap: 28px; align-items: flex-start; }
 .line-qr { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12.5px; color: var(--stone); text-align: center; line-height: 1.5; }
 .line-qr img { display: block; width: 132px; height: 132px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); padding: 6px; }
@@ -293,10 +295,10 @@ body.has-tray main { padding-bottom: 120px; }
 /* ---- 手機（390 px 畫板，左右 20 px） ---- */
 @media (max-width: 680px) {
   .wrap { padding: 0 20px; }
-  .header-inner { height: 60px; }
-  .brand { font-size: 30px; letter-spacing: .06em; }
+  .header-inner { height: 68px; }
+  .brand img { height: 44px; }
   .header-nav { gap: 20px; }
-  .header-nav a { font-size: 15px; padding: 18px 0; }
+  .header-nav a { font-size: 15px; padding: 22px 0; }
   .hero { padding: 32px 0 28px; background-size: auto 60%; }
   .hero::before { background: linear-gradient(180deg, rgba(247, 246, 242, .3) 0%, var(--paper) 62%); }
   .hero h1 { font-size: 32px; margin-bottom: 24px; }

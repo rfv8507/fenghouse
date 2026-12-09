@@ -18,6 +18,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .wrap { max-width: 1248px; margin: 0 auto; padding: 0 24px 64px; }
 .brand { font-family: var(--serif); font-weight: 700; font-size: 24px; letter-spacing: .08em; }
+.brand { display: flex; align-items: center; gap: 4px; }
+.brand img { display: block; width: auto; }
 .brand span { font-family: var(--sans); font-weight: 500; font-size: 14px; letter-spacing: .1em; color: var(--stone); margin-left: 6px; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--white); cursor: pointer; font-weight: 500; white-space: nowrap; }
