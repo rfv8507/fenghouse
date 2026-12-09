@@ -121,7 +121,13 @@ const KEYS = {
 // text：使用者傳來的文字。回傳 { fields, warnings, found }
 export function parseListingText(raw, opts = {}) {
   const text = toHalf(String(raw || "")).replace(/\r/g, "");
-  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const rawLines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  // 「注意事項」那一行以下，以及 ⚠️ 開頭的行，都是給業務看的內部資訊：
+  // 不放上網站，也不拿來判斷特色、設備（只有車位月租例外，因為會影響每月要付的錢）
+  const cut = rawLines.findIndex((l) => /^注意事項/.test(l));
+  const isNote = (l) => /^(⚠|❗|※|!)/.test(l);
+  const notes = [...(cut >= 0 ? rawLines.slice(cut) : []), ...(cut >= 0 ? rawLines.slice(0, cut) : rawLines).filter(isNote)];
+  const lines = (cut >= 0 ? rawLines.slice(0, cut) : rawLines).filter((l) => !isNote(l));
   const out = {};
   const warn = [];
   const features = new Set(), noFeatures = new Set(), pending = new Set(), equipment = new Set(), includes = new Set();
@@ -204,6 +210,15 @@ export function parseListingText(raw, opts = {}) {
     parseParking(parkSegs.join(" "), p, w);
     Object.assign(out, p);
     warn.push(...w);
+  }
+  // 注意事項裡寫的車位月租（例如「⚠️車位另租2000」）
+  const noteSegs = notes.flatMap((l) => l.match(PARK_SEG) || []);
+  if (noteSegs.length) {
+    const p = {};
+    parseParking(noteSegs.join(" "), p, []);
+    if (!out.parking && p.parking) out.parking = p.parking;
+    if (Number(p.parkingFee) > 0 && !(Number(out.parkingFee) > 0)) out.parkingFee = p.parkingFee;
+    if (!out.parking && out.parkingFee) warn.push("注意事項有寫車位月租，但看不出是平面式還是機械式，請補上");
   }
 
   // 特色、設備、租金含
@@ -299,8 +314,6 @@ export function parseListingText(raw, opts = {}) {
     } else if (!/沒有|無/.test(v) || /\S{2,}[,、]/.test(v)) {
       for (const [n, re] of EQUIPMENT) if (judge(v, re) === "yes") equipment.add(n);
     }
-    // ⚠️ 裡寫「會補冷氣、熱水器」這種，也算有
-    for (const line of lines.filter((l) => /會補|會裝|會附|會提供/.test(l))) for (const [n, re] of EQUIPMENT) if (re.test(line)) equipment.add(n);
   }
   if (e.includes) for (const x of list(e.includes)) { const hit = INCLUDES.find(([n, re]) => n === x || re.test(x)); if (hit) includes.add(hit[0]); }
   if (e.pending) for (const x of list(e.pending)) { const hit = FEATURES.find(([n, re]) => n === x || re.test(x)); pending.add(hit ? hit[0] : x); if (hit) features.delete(hit[0]); }
