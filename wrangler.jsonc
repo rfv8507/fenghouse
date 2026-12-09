@@ -4,6 +4,8 @@
   "name": "fenghouse",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
+  // 保留在 Cloudflare 後台設定的變數（例如後台密碼），重新部署時不要清掉
+  "keep_vars": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
