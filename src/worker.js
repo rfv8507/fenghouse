@@ -170,7 +170,8 @@ const sessionSecret = (env) => `${env.SESSION_SECRET || ""}|${env.ADMIN_PASSWORD
 async function login(request, env) {
   if (!env.ADMIN_PASSWORD) return json({ error: "尚未設定後台密碼（ADMIN_PASSWORD）" }, 500);
   const body = await request.json().catch(() => ({}));
-  const ok = safeEqual(await hmac("pw", String(body.password || "")), await hmac("pw", env.ADMIN_PASSWORD));
+  // 前後空白不算（避免複製貼上時多了空格或換行）
+  const ok = safeEqual(await hmac("pw", String(body.password || "").trim()), await hmac("pw", String(env.ADMIN_PASSWORD).trim()));
   if (!ok) {
     await new Promise((r) => setTimeout(r, 800));
     return json({ error: "密碼不正確" }, 401);

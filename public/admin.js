@@ -52,9 +52,14 @@
     $("#login-error").textContent = "";
     const btn = e.submitter; btn.disabled = true;
     try {
-      await api("login", { method: "POST", body: JSON.stringify({ password: $("#pw").value }) });
+      await api("login", { method: "POST", body: JSON.stringify({ password: $("#pw").value.trim() }) });
       $("#pw").value = "";
-      await loadAll();
+      try { await loadAll(); }
+      catch (err) {
+        throw new Error(err.message === "請重新登入"
+          ? "密碼正確，但瀏覽器沒有保存登入狀態。請不要用無痕視窗，並確認瀏覽器沒有封鎖這個網站的 Cookie。"
+          : err.message);
+      }
     } catch (err) { $("#login-error").textContent = err.message; }
     btn.disabled = false;
   });
