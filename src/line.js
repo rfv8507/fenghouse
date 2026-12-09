@@ -14,9 +14,11 @@ const TARGET_TTL = 30 * 60;
 const MAX_PHOTOS = 30;
 
 // ---------- LINE API ----------
+// 貼上祕密變數時常會多帶空白、換行或引號，先去掉
+const clean = (v) => String(v || "").trim().replace(/^["'“”「]+|["'“”」]+$/g, "").trim();
 async function verify(env, body, signature) {
   if (!signature) return false;
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.LINE_CHANNEL_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(clean(env.LINE_CHANNEL_SECRET)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
   const expected = btoa(String.fromCharCode(...new Uint8Array(sig)));
   if (expected.length !== signature.length) return false;
@@ -28,7 +30,7 @@ async function verify(env, body, signature) {
 async function lineApi(env, path, payload) {
   const res = await fetch(`${env.LINE_API_BASE || "https://api.line.me"}/v2/bot/${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${clean(env.LINE_CHANNEL_ACCESS_TOKEN)}` },
     body: JSON.stringify(payload),
   });
   if (!res.ok) console.error("LINE API", path, res.status, await res.text());
@@ -297,7 +299,7 @@ async function handleImage(env, e, uid, core) {
     return;
   }
   const res = await fetch(`${env.LINE_DATA_BASE || "https://api-data.line.me"}/v2/bot/message/${e.message.id}/content`, {
-    headers: { authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` },
+    headers: { authorization: `Bearer ${clean(env.LINE_CHANNEL_ACCESS_TOKEN)}` },
   });
   if (!res.ok) throw new Error(`下載照片失敗（${res.status}）`);
   const type = (res.headers.get("content-type") || "image/jpeg").split(";")[0];
