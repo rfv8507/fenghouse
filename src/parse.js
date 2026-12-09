@@ -50,6 +50,17 @@ export function money(s) {
   return Math.round(n);
 }
 
+// 「7706/季」「3萬/年」換算成每月（四捨五入）；沒寫期間就當每月
+export function monthly(s) {
+  const n = money(s);
+  if (n === "") return "";
+  const v = String(s);
+  if (/\/\s*季|每季|一季/.test(v)) return Math.round(n / 3);
+  if (/\/\s*半年|每半年/.test(v)) return Math.round(n / 6);
+  if (/\/\s*年|每年/.test(v)) return Math.round(n / 12);
+  return n;
+}
+
 // 判斷某個寫法在文字中是「可以」、「不可」還是「待確認」
 function judge(text, re) {
   const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
@@ -69,8 +80,8 @@ function parseParking(line, out, warn) {
   if (/(無|沒有|不含|不提供)\s*車位|車位\s*:?\s*(無|沒有)\s*$|^車位\s*(無|沒有)/.test(line.trim())) { out.parking = ""; out.parkingFee = ""; return; }
   let type = "";
   if (/平移/.test(line)) type = "機械式平移";
-  else if (/上層/.test(line)) type = "機械式上層";
-  else if (/下層/.test(line)) type = "機械式下層";
+  else if (/上層|機械式?上|機上/.test(line)) type = "機械式上層";
+  else if (/下層|機械式?下|機下/.test(line)) type = "機械式下層";
   else if (/平面|平車/.test(line)) type = "平面式";
   else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、下層還是平移，請補上");
   else warn.push("有寫車位，但看不出是平面式還是機械式，請補上");
@@ -197,8 +208,8 @@ export function parseListingText(raw, opts = {}) {
   // 管理費
   if (/(含|包)管理費|管理費\s*(含|包含|已含)|免管理費|無管理費/.test(all)) { out.mgmtFee = ""; if (!/無管理費|免管理費/.test(all)) includes.add("管理費"); }
   else {
-    const mg = free.match(/管理費\s*:?\s*(\d[\d,]*)/);
-    if (mg) out.mgmtFee = money(mg[1]);
+    const mg = free.match(/管理費\s*:?\s*(?:有\s*[,，]?\s*)?(\d[\d,]*\s*(?:元)?\s*(?:\/\s*(?:月|季|半年|年))?)/);
+    if (mg) out.mgmtFee = monthly(mg[1]);
   }
 
   // 車位（記事本：車位後面括號寫月租＝可不租、另外計費；⚠️ 注意事項裡也可能有）
@@ -242,8 +253,13 @@ export function parseListingText(raw, opts = {}) {
   }
 
   // 房東電話（內部資料）
-  const phone = all.match(/(?:房東|屋主)?[^\n\d]{0,6}(09\d{2}[-\s]?\d{3}[-\s]?\d{3})/);
-  if (phone) out.landlord = phone[0].replace(/^[\s:]+/, "").trim();
+  // 「帶看方式：李先生0933406208」→「李先生0933406208」
+  const phoneLine = rawLines.find((l) => /09\d{2}[-\s]?\d{3}[-\s]?\d{3}/.test(l));
+  if (phoneLine) {
+    const v = phoneLine.includes(":") ? phoneLine.slice(phoneLine.indexOf(":") + 1) : phoneLine;
+    const m = v.match(/[^\s,:\d]{0,4}\s*09\d{2}[-\s]?\d{3}[-\s]?\d{3}/);
+    if (m) out.landlord = m[0].trim();
+  }
 
   // 網站上的介紹：只放特色、生活機能這類行（有「｜」分隔或 * 開頭）。
   // ⚠️ 注意事項常有帶看、東服等內部資訊，不放上網站（原文會留在內部備註）。
@@ -289,7 +305,11 @@ export function parseListingText(raw, opts = {}) {
   if (e.rent) out.rent = money(e.rent);
   if (e.mgmtFee) {
     if (/含|包|無|免|0/.test(e.mgmtFee) && !/\d{2,}/.test(e.mgmtFee)) { out.mgmtFee = ""; if (/含|包/.test(e.mgmtFee)) includes.add("管理費"); }
-    else out.mgmtFee = money(e.mgmtFee);
+    else {
+      const m = e.mgmtFee.match(/\d[\d,.]*\s*萬?\s*元?\s*(?:\/\s*(?:月|季|半年|年)|每(?:月|季|年))?/);
+      out.mgmtFee = m ? monthly(m[0]) : "";
+      if (m && /季|年/.test(m[0])) desc.push(`管理費：${e.mgmtFee.replace(/^有\s*[,，]?\s*/, "")}`);
+    }
   }
   if (e.parking) {
     const p = {}; const w = [];
