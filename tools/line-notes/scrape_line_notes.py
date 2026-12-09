@@ -21,6 +21,7 @@ LINE 記事本的文字不能複製，所以程式會截圖、再用 Windows 內
     --start N        從第 N 則開始（第 1 則是最上面、最新的那則）
     --max-photos N   每則最多存幾張照片，預設 12（網站免費方案每天只能存 1,000 張）
     --no-photos      只抓文字
+    --redo           已經抓過的也重抓（覆蓋）
     --out 資料夾      輸出位置，預設 tools/line-notes/export
 """
 
@@ -396,6 +397,7 @@ def main():
     ap.add_argument("--start", type=int, default=1)
     ap.add_argument("--max-photos", type=int, default=12)
     ap.add_argument("--no-photos", action="store_true")
+    ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
     args = ap.parse_args()
 
@@ -421,7 +423,7 @@ def main():
     misses = 0
     while not args.limit or done < args.limit:
         folder = out / f"{idx + 1:04d}"
-        if (folder / "note.txt").exists():
+        if (folder / "note.txt").exists() and not args.redo:
             idx += 1
             continue
         try:
