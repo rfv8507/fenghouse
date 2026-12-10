@@ -76,6 +76,7 @@ function build(note) {
   delete data.noFeatures;
   const problems = [];
   if (!data.rent) problems.push("沒有租金");
+  else if (data.rent < 1000) problems.push(`租金讀成 ${data.rent}，看起來不對`);
   if (!data.district) problems.push("沒有行政區");
   if (!data.layout && !data.type) problems.push("沒有格局");
   return { data, warnings, problems, ...statusOf(fields, note.text) };
@@ -86,6 +87,8 @@ function statusOf(fields, text) {
   if (fields.status) return { status: fields.status, statusWhy: "記事有寫狀態" };
   const t = text.replace(/\s/g, "");
   for (const s of ["禁上各大平台", "自住下", "自租下"]) if (t.includes(s)) return { status: s, statusWhy: `記事裡有「${s}」` };
+  const ban = t.match(/(?:🈲|禁止?)上?各大平台/);
+  if (ban) return { status: "禁上各大平台", statusWhy: `記事裡有「${ban[0]}」` };
   const m = t.match(/已(?:經)?(?:出租|租出|租掉|成交|下架)|租掉了|已租(?!金)/);
   if (m) return { status: "自租下", statusWhy: `記事裡有「${m[0]}」` };
   return { status: STATUS, statusWhy: "" };
