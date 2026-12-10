@@ -454,11 +454,15 @@ def capture_note(win, idx, folder, args, debug_dir):
 
 
 def note_month(text):
-    """從記事開頭幾行找「115/12/7」這種日期，回傳 (年, 月)"""
+    """從記事開頭幾行找「115/12/7」這種日期，回傳 (年, 月)。
+    文字辨識常把 115 讀成「5」或「15」，所以年份只看最後一位（5→115、4→114）"""
     for line in text.splitlines()[:4]:
-        m = re.search(r"(1[01]\d)\s*[/／.]\s*(\d{1,2})\s*[/／.]\s*\d{1,2}", line)
-        if m and 1 <= int(m.group(2)) <= 12:
-            return int(m.group(1)), int(m.group(2))
+        m = re.search(r"(\d{1,3})\s*[/／.]\s*(\d{1,2})\s*[/／.]\s*(\d{1,2})", line)
+        if not m:
+            continue
+        y, mo = m.group(1), int(m.group(2))
+        if 1 <= mo <= 12:
+            return 110 + int(y[-1]) if len(y) < 3 or y.startswith("11") else int(y), mo
     return None
 
 
