@@ -19,7 +19,7 @@ LINE 記事本的文字不能複製，所以程式會截圖、再用 Windows 內
 選項：
     --limit N        最多抓 N 則
     --start N        從第 N 則開始（第 1 則是最上面、最新的那則）
-    --max-photos N   每則最多存幾張照片，預設 12（網站免費方案每天只能存 1,000 張）
+    --max-photos N   每則最多存幾張照片，預設 3（網站免費方案每天只能存 1,000 張）
     --no-photos      只抓文字
     --redo           已經抓過的也重抓（覆蓋）
     --out 資料夾      輸出位置，預設 tools/line-notes/export
