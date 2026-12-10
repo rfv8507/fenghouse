@@ -165,7 +165,8 @@ async function handleText(env, uid, text, core, origin) {
     await stPut(env, `line:target:${uid}`, id, TARGET_TTL);
     if (!rest) return summary(l, core, origin) + "\n\n接下來 30 分鐘內傳的照片會加到這一間。";
 
-    const st = STATUSES.find((s) => rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
+    const r0 = rest.replace(/\s/g, "").replace(/^🈲上?/, "禁上");
+    const st = STATUSES.find((s) => r0 === s || r0 === `改${s}` || r0 === `狀態${s}` || rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
     if (st) {
       await core.setStatus(env, id, st);
       return st === "上架" ? `${id} 已重新上架。\n${origin}/#/${id}` : `${id} 已改成「${st}」，網站上不會再顯示這間。`;

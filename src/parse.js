@@ -103,10 +103,15 @@ function parseFloor(s, out) {
 
 function parseLayout(s, out) {
   s = cnDigits(s);
-  const m = s.match(/(\d+)\s*房\s*(?:(\d+)\s*廳)?\s*(?:(\d+)\s*衛)?/);
+  // 「4+1房」＝4 房再加 1 間（書房、和室等），算 5 房
+  // 房、廳、衛分開找（記事本常寫成「3房2廳1廚2衛」）
+  const m = s.match(/(\d+(?:\s*\+\s*\d+)?)\s*房/);
   if (m) {
-    out.rooms = Number(m[1]);
-    out.layout = `${m[1]}房${m[2] ? m[2] + "廳" : ""}${m[3] ? m[3] + "衛" : ""}`;
+    const r = m[1].replace(/\s/g, "");
+    const seg = s.slice(m.index, m.index + 30).split("\n")[0];
+    const hall = seg.match(/(\d+)\s*廳/), bath = seg.match(/(\d+)\s*衛/);
+    out.rooms = r.split("+").reduce((a, b) => a + Number(b), 0);
+    out.layout = `${r}房${hall ? hall[1] + "廳" : ""}${bath ? bath[1] + "衛" : ""}`;
     if (!out.type) out.type = "整層住家";
   }
   if (/分租套房/.test(s)) { out.type = "分租套房"; out.rooms = out.rooms || 1; }
@@ -147,12 +152,16 @@ export function parseListingText(raw, opts = {}) {
 
   // 1. 「欄位：內容」
   const body = [];
+  let lastKey = null;
   for (const line of lines) {
     const kv = line.match(/^([^:\d⚠※*]{1,20}?)\s*:\s*(.+)$/);
     const name = kv && kv[1].replace(/\(.*?\)|\(.*$|\$.*$/g, "").trim();
     const key = kv && Object.keys(KEYS).find((k) => KEYS[k].test(name));
+    // 「租金：1A:11800」下一行「1B:12500」：多間不同價，接在租金後面
+    if (lastKey === "rent" && /^[A-Za-z\d]{1,4}\s*:\s*\d[\d,]*\s*元?$/.test(line)) { explicit.rent += "、" + line; continue; }
     if (key) explicit[key] = kv[2].trim();
     else body.push(line);
+    lastKey = key;
   }
 
   // 2. 自由文字（記事本格式）
@@ -286,6 +295,9 @@ export function parseListingText(raw, opts = {}) {
   if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
   if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
   if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);
+  const TYPES = ["整層住家", "獨立套房", "分租套房", "雅房", "車位", "其他"];
+  const rawType = (e.type || e.building || "").split(/[\/／]/)[0].trim();
+  if (out.type && !TYPES.includes(out.type)) out.type = "其他";
   if (e.building) {
     out.building = /大樓|華廈|電梯/.test(e.building) ? "電梯大樓" : /透天/.test(e.building) ? "透天厝" : /公寓/.test(e.building) ? "公寓" : /別墅/.test(e.building) ? "別墅" : out.building || "";
     if (/整層|套房|雅房/.test(e.building)) parseLayout(e.building, out);
@@ -297,12 +309,29 @@ export function parseListingText(raw, opts = {}) {
     if (inner) desc.unshift(`坪數：權狀約 ${out.sizePing} 坪，${inner[1]}約 ${Math.round(Number(inner[2]) * 10) / 10} 坪`);
   }
   if (e.floor) parseFloor(e.floor.includes("/") || /[F樓]/.test(e.floor) ? e.floor : e.floor + "F", out);
-  // 記事本的「總樓層：9/15」是「所在樓層/總樓層」
+  // 記事本的「總樓層：9/15」是「所在樓層/總樓層」；「1~4/4」是整棟 1 到 4 樓
   if (e.totalFloors) {
-    if (/\d+\s*(F|樓)?\s*\/\s*\d+/.test(e.totalFloors)) parseFloor(e.totalFloors, out);
-    else out.totalFloors = Number(e.totalFloors.match(/\d+/)?.[0]) || "";
+    const v = e.totalFloors;
+    const range = v.match(/(\d+)\s*[~～-]\s*(\d+)\s*\/\s*(\d+)/);
+    const ab = v.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)/);
+    if (range) { out.floor = Number(range[1]); out.totalFloors = Number(range[3]); }
+    else if (ab && Number(ab[1]) > Number(ab[2]) + 1) { out.floor = Number(ab[1]); delete out.totalFloors; warn.push(`總樓層寫「${v}」，看不出總共幾樓，只填了所在樓層 ${ab[1]} 樓`); }
+    else if (ab) parseFloor(v, out);
+    else out.totalFloors = Number(v.match(/\d+/)?.[0]) || "";
   }
-  if (e.rent) out.rent = money(e.rent);
+  // 沒寫所在樓層時，從地址的「5樓」補
+  if (!out.floor) {
+    const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
+    if (f) out.floor = Number(f[1]);
+  }
+  if (out.floor && out.totalFloors && out.floor > out.totalFloors && /頂加|頂樓加蓋/.test(all)) delete out.totalFloors;
+  if (e.rent) {
+    // 「1A:11800、1B:12500」→ 取最低價，各間價格寫進介紹
+    const units = [...e.rent.matchAll(/([A-Za-z\d]{1,4})\s*:\s*(\d[\d,]*)/g)].map((x) => [x[1], money(x[2])]).filter(([, n]) => n >= 1000);
+    const nums = units.length ? units.map(([, n]) => n) : [...e.rent.matchAll(/\d[\d,]*(?:\.\d+)?\s*萬?/g)].map((x) => money(x[0])).filter((n) => n >= 1000);
+    if (nums.length) out.rent = Math.min(...nums);
+    if (units.length > 1) desc.unshift(`各房租金：${units.map(([u, n]) => `${u} ${n.toLocaleString("en-US")} 元`).join("、")}`);
+  }
   if (e.mgmtFee) {
     if (/含|包|無|免|0/.test(e.mgmtFee) && !/\d{2,}/.test(e.mgmtFee)) { out.mgmtFee = ""; if (/含|包/.test(e.mgmtFee)) includes.add("管理費"); }
     else {
@@ -350,8 +379,9 @@ export function parseListingText(raw, opts = {}) {
     else features.add("可開伙");
   }
   if (e.community) {
+    // 房號只寫「無」或房間號（401、4A、1A、1B）時不是社區名，不當標題
     const name = e.community.replace(/\(.*$/, "").trim();
-    if (name && !out.title) out.title = [name, out.layout || out.type].filter(Boolean).join(" ");
+    if (name && !/^(無|沒有|-)$|^[\dA-Za-z\s,、\-~]+$/.test(name) && !out.title) out.title = [name, out.layout || (out.type === "其他" ? rawType : out.type)].filter(Boolean).join(" ");
   }
   const yes = (v) => /可|有|ok|yes|✓/i.test(v) && !/不可|不行|沒有|無|no|×/i.test(v);
   const no = (v) => /不可|不行|沒有|無|no|×/i.test(v);
@@ -373,6 +403,7 @@ export function parseListingText(raw, opts = {}) {
   if (desc.length) out.description = desc.join("\n");
   if (e.note) out.note = e.note;
   if (e.landlord) out.landlord = e.landlord;
+  if (/🈲\s*上?\s*各大平台|禁上各大平台/.test(rawLines.join("\n"))) out.status = "禁上各大平台";
   if (e.status) {
     const s = STATUS_WORDS.find((x) => e.status.includes(x));
     if (s) out.status = s; else warn.push(`狀態「${e.status}」看不懂，要用：${STATUS_WORDS.join("、")}`);
@@ -391,5 +422,7 @@ export function parseListingText(raw, opts = {}) {
 
 // 沒寫標題時自動產生，例如「西屯區 電梯大樓 2房2廳1衛」
 export function autoTitle(l) {
-  return [l.district, l.building, l.layout && !/套房|雅房/.test(l.layout) ? l.layout : l.type].filter(Boolean).join(" ");
+  const road = String(l.address || "").replace(/^台中市/, "").replace(l.district || "\u0000", "").match(/^[\u4e00-\u9fa5]+?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?/)?.[0] || "";
+  const kind = l.type === "整層住家" || !l.type ? l.layout || l.type : l.type;
+  return [`${l.district || ""}${road}`, l.building === "透天厝" ? "透天" : "", kind].filter(Boolean).join(" ");
 }
