@@ -82,8 +82,9 @@ export async function lineWebhook(request, env, ctx, core) {
   }
   await stPut(env, "line:lastOk", String(Date.now()));
   const { events = [] } = JSON.parse(body || "{}");
+  const origin = (await env.PHOTOS.get("meta:origin")) || new URL(request.url).origin;
   // 先回 200 給 LINE，實際處理放在背景做
-  ctx.waitUntil(Promise.all(events.map((e) => handle(env, e, core, new URL(request.url).origin).catch((err) => {
+  ctx.waitUntil(Promise.all(events.map((e) => handle(env, e, core, origin).catch((err) => {
     console.error("line event", err);
     if (e.replyToken) return reply(env, e.replyToken, `處理時發生錯誤：${err?.message || err}\n請再傳一次，或到後台修改。`);
   }))));

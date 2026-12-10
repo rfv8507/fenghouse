@@ -23,6 +23,13 @@
 - 只有綁定過的 LINE 帳號能用（後台「產生綁定碼」），其他人的訊息不回應
 - 需要祕密變數 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`；Webhook 網址是 `/api/line/webhook`
 
+## pages.dev 網址（沒有帳號名稱的免費網址）
+`pages-shell/` 是一個 Cloudflare Pages 外殼，只把請求交給 fenghouse Worker：
+1. Workers & Pages → 建立 → Pages → 上傳資產，專案名稱取 `fenghouse`，上傳 `pages-shell` 資料夾（或 zip）
+2. Pages 專案 Settings → Bindings → 新增 Service binding：名稱 `SITE`，服務選 `fenghouse`
+3. 重新上傳一次讓綁定生效
+4. 用新網址打開一次後台，LINE 回覆的連結就會改用新網址
+
 ## 檔案
 - `public/`：網站與後台的靜態檔案
 - `src/worker.js`：公開 API、後台 API、照片、每日 03:00 檢查

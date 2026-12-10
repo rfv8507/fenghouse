@@ -287,7 +287,12 @@ async function admin(request, env, path) {
 
   // LINE 小幫手設定
   if (path === "line" && method === "GET") {
-    await env.PHOTOS.put("meta:origin", new URL(request.url).origin);
+    // 記住正式網址（LINE 回覆和每日通知的連結會用這個）；從 workers.dev 進來時不覆蓋 pages.dev
+    const here = new URL(request.url).origin, saved = await env.PHOTOS.get("meta:origin");
+    if (!saved || !here.endsWith(".workers.dev") || saved.endsWith(".workers.dev")) {
+      // 不記本機測試網址，也不記 pages.dev 的預覽網址（xxx.專案.pages.dev）
+      if (here !== saved && !/localhost|127\.0\.0\.1|\.[^.]+\.[^.]+\.pages\.dev$/.test(here)) await env.PHOTOS.put("meta:origin", here);
+    }
     return json({
       configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook`,
       lastOk: Number(await stGet(env, "line:lastOk")) || null, lastBadSig: Number(await stGet(env, "line:lastBadSig")) || null,
