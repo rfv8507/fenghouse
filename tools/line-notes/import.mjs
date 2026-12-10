@@ -99,7 +99,8 @@ function statusOf(fields, text) {
 function dedupe(items) {
   const groups = new Map();
   for (const it of items) {
-    const k = `${it.data.address}|${it.data.title}|${it.data.floor}`;
+    const room = (it.note.text.match(/房號[:：]\s*([^\n（(]*)/) || [])[1] || "";
+    const k = `${it.data.address}|${it.data.title}|${it.data.floor}|${room.trim()}|${it.data.rent}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(it);
   }
