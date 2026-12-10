@@ -22,6 +22,7 @@ py -m pip install -r tools/line-notes/requirements.txt
    ```
    py tools/line-notes/scrape_line_notes.py
    ```
+   預設抓到民國 115 年 8 月的記事為止，遇到更早的就停。要改月份加 `--until 115/6`，全部都要就加 `--until 0`。
 
 ## 3. 預覽
 ```

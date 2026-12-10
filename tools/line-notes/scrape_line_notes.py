@@ -31,6 +31,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -424,6 +425,15 @@ def capture_note(win, idx, folder, args, debug_dir):
     return text, meta
 
 
+def note_month(text):
+    """從記事開頭幾行找「115/12/7」這種日期，回傳 (年, 月)"""
+    for line in text.splitlines()[:4]:
+        m = re.search(r"(1[01]\d)\s*[/／.]\s*(\d{1,2})\s*[/／.]\s*\d{1,2}", line)
+        if m and 1 <= int(m.group(2)) <= 12:
+            return int(m.group(1)), int(m.group(2))
+    return None
+
+
 # ---------------------------------------------------------------- 主程式
 def main():
     ap = argparse.ArgumentParser(description="抓 LINE 電腦版記事本的房源")
@@ -433,6 +443,8 @@ def main():
     ap.add_argument("--no-photos", action="store_true")
     ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
+    ap.add_argument("--until", default="115/8",
+                    help="抓到這個月份為止（民國年/月），比它更早的記事連續出現 2 則就停。設 0 代表全部抓")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -452,9 +464,16 @@ def main():
     print("找到記事本視窗。5 秒後開始，期間請不要碰滑鼠鍵盤（要中止就把滑鼠移到左上角）…")
     time.sleep(5)
 
+    cutoff = None
+    if args.until and args.until != "0":
+        y, m = (int(x) for x in args.until.split("/")[:2])
+        cutoff = (y, m)
+        print(f"抓到民國 {y} 年 {m} 月的記事為止，更早的就停。")
+
     idx = args.start - 1
     done = 0
     misses = 0
+    older = []  # 連續比截止月份更早的記事資料夾
     while not args.limit or done < args.limit:
         folder = out / f"{idx + 1:04d}"
         done_file = folder / "note.txt"
@@ -480,6 +499,17 @@ def main():
         print(f"✓ {idx + 1:4d}  {meta['author'][:8]:8s}  照片 {meta['photos']:2d} 張  {first[:40]}")
         done += 1
         idx += 1
+        if cutoff:
+            ym = note_month(text)
+            if ym and ym < cutoff:
+                older.append(folder)
+                if len(older) >= 2:  # 連續 2 則都比較早，才確定不是辨識錯字
+                    for f in older:
+                        shutil.rmtree(f, ignore_errors=True)
+                    print(f"\n已經抓到 {cutoff[0]}/{cutoff[1]} 以前的記事，停止（最後這 {len(older)} 則比較早，沒有保留）。")
+                    break
+            else:
+                older = []
 
     print(f"\n完成，這次抓了 {done} 則，存在 {out}")
     print("下一步：node tools/line-notes/import.mjs   （會產生預覽 preview.html）")
