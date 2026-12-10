@@ -8,7 +8,7 @@
 //   --site <網址>       預設 https://fenghouse.diao2437.workers.dev
 //   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
 //                       （記事裡有「自租下／自住下／禁上各大平台」就照寫的；有「已出租、已租出」算自租下）
-//   --max-photos <數量> 每間最多上傳幾張照片，預設 12
+//   --max-photos <數量> 每間最多上傳幾張照片，預設 3
 //   --limit <數量>      這次最多匯入幾間（先小量試跑用）
 //
 // 可以重複執行：已匯入的記事會記在 import-state.json，不會重複新增；照片上傳到一半中斷，下次會接著傳。
@@ -29,7 +29,7 @@ const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args
 const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
 const SITE = opt("--site", "https://fenghouse.diao2437.workers.dev").replace(/\/$/, "");
 const STATUS = opt("--status", "上架");
-const MAX_PHOTOS = Number(opt("--max-photos", 12));
+const MAX_PHOTOS = Number(opt("--max-photos", 3));
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const STATE_FILE = path.join(DIR, "import-state.json");

@@ -471,7 +471,7 @@ def main():
     ap = argparse.ArgumentParser(description="抓 LINE 電腦版記事本的房源")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--start", type=int, default=1)
-    ap.add_argument("--max-photos", type=int, default=12)
+    ap.add_argument("--max-photos", type=int, default=3)
     ap.add_argument("--no-photos", action="store_true")
     ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
