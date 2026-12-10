@@ -69,7 +69,7 @@ class Stop(Exception):
 
 # ---------------------------------------------------------------- 視窗與清單
 def find_notes_window():
-    for w in Desktop(backend="uia").windows():
+    for w in top_windows("uia"):
         try:
             names = {b.window_text() for b in w.descendants(control_type="Button")}
         except Exception:
@@ -202,8 +202,18 @@ def photo_grid_top(img, start):
     return None
 
 
+def top_windows(backend):
+    """列出所有視窗。列的當下剛好有視窗關掉時 pywinauto 會報錯，重試幾次，還是不行就當作沒有"""
+    for _ in range(3):
+        try:
+            return Desktop(backend=backend).windows()
+        except Exception:
+            time.sleep(0.2)
+    return []
+
+
 def find_viewer():
-    for w in Desktop(backend="uia").windows():
+    for w in top_windows("uia"):
         try:
             if VIEWER_TITLE.search(w.window_text() or ""):
                 return w
@@ -213,7 +223,7 @@ def find_viewer():
 
 
 def find_save_dialog():
-    for w in Desktop(backend="win32").windows():
+    for w in top_windows("win32"):
         try:
             if SAVE_TITLE.match(w.window_text() or "") and w.class_name() == "#32770":
                 return w
@@ -418,7 +428,25 @@ def capture_note(win, idx, folder, args, debug_dir):
 
     # 4. 照片
     if grid is not None and not args.no_photos:
-        meta["photos"] = download_photos(win, idx, grid, folder, args.max_photos, debug_dir)
+        try:
+            meta["photos"] = download_photos(win, idx, grid, folder, args.max_photos, debug_dir)
+        except (Stop, pyautogui.FailSafeException):
+            raise
+        except Exception as e:  # 照片出任何意外都不要讓整個流程停下，這則先不要照片
+            print(f"   （照片下載出錯，這則先略過照片：{type(e).__name__}）")
+            meta["photoError"] = f"{type(e).__name__}: {e}"
+            for _ in range(3):
+                if find_save_dialog():
+                    pyautogui.press("esc")
+                    time.sleep(0.4)
+            v = find_viewer()
+            if v:
+                try:
+                    v.close()
+                except Exception:
+                    pass
+            photos = sorted((folder / "photos").glob("*.jpg")) if (folder / "photos").exists() else []
+            meta["photos"] = len(photos)
 
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     (folder / "note.txt").write_text(text + "\n", encoding="utf-8")  # 最後才寫，代表這則完成
