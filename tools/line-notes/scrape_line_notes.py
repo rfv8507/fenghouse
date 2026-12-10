@@ -232,6 +232,7 @@ def wait(fn, timeout=4.0, step=0.2):
 
 
 def save_current_photo(viewer, path, debug_dir):
+    """存目前這張到 path。成功回傳實際存下的檔案；存不到回傳 None（不中斷整個流程）。"""
     l, t, r, b = rect(viewer)
     pyautogui.moveTo((l + r) // 2, (t + b) // 2)  # 滑鼠移進去，工具列才會出現
     time.sleep(0.4)
@@ -242,7 +243,8 @@ def save_current_photo(viewer, path, debug_dir):
         dlg = wait(find_save_dialog, 3)
     if not dlg:
         grab(l, t, r, b).save(debug_dir / "viewer.png")
-        raise Stop(f"按了下載鈕但沒有出現「另存新檔」視窗。照片檢視器的截圖存在 {debug_dir / 'viewer.png'}，請傳給 Claude。")
+        print(f"   （按了下載鈕但沒有出現「另存新檔」視窗，截圖在 {debug_dir / 'viewer.png'}）")
+        return None
     try:  # 檔名欄位（新版對話框的編號是 1001）
         edit = Desktop(backend="uia").window(handle=dlg.handle).child_window(auto_id="1001", control_type="Edit").wrapper_object()
     except Exception:
@@ -250,9 +252,24 @@ def save_current_photo(viewer, path, debug_dir):
     edit.set_edit_text(str(path))
     time.sleep(0.2)
     edit.type_keys("{ENTER}")
-    if not wait(lambda: path.exists() and path.stat().st_size > 0, 10):
-        raise Stop(f"照片沒有存成功：{path}")
-    time.sleep(0.3)
+    # LINE 有時會自己改副檔名（例如影片存成 .mp4），所以找同名開頭的任何檔案；原圖還沒下載完時要等久一點
+    found = lambda: next((f for f in path.parent.glob(path.stem + "*") if f.stat().st_size > 0), None)
+    got = wait(found, 25, 0.3)
+    if not got:
+        try:
+            shot = pyautogui.screenshot()
+            shot.save(debug_dir / "save_failed.png")
+        except Exception:
+            pass
+        # 還開著的對話框或提示視窗關掉
+        for _ in range(3):
+            if not find_save_dialog():
+                break
+            pyautogui.press("esc")
+            time.sleep(0.4)
+        return None
+    time.sleep(0.5)  # 等檔案寫完
+    return got
 
 
 def shrink(src, dst):
@@ -283,17 +300,32 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
     photo_dir.mkdir(exist_ok=True)
     tmp_dir.mkdir(exist_ok=True)
     saved = 0
+    fails = 0
     try:
         for k in range(1, want + 1):
             title = viewer.window_text()
             cur = int(VIEWER_TITLE.search(title).group(1))
             raw = tmp_dir / f"{k:02d}.jpg"
-            if raw.exists():
-                raw.unlink()
-            save_current_photo(viewer, raw, debug_dir)
-            shrink(raw, photo_dir / f"{k:02d}.jpg")
-            raw.unlink()
-            saved += 1
+            for old in tmp_dir.glob(raw.stem + "*"):
+                old.unlink()
+            got = save_current_photo(viewer, raw, debug_dir)
+            if got is None:
+                fails += 1
+                print(f"   （第 {k} 張存不下來，跳過）")
+                if fails >= 2 or not find_viewer():
+                    print("   （這則的照片先略過，之後可以用 --start 這則編號 --limit 1 --redo 重抓）")
+                    break
+            else:
+                try:
+                    shrink(got, photo_dir / f"{saved + 1:02d}.jpg")
+                    saved += 1
+                except Exception:
+                    print(f"   （第 {k} 張不是照片，可能是影片，跳過）")
+                for f in tmp_dir.glob(raw.stem + "*"):
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
             if k == want:
                 break
             # 下一張：先按鍵盤右鍵，沒反應就點右邊的箭頭
@@ -313,6 +345,8 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
             pass
         wait(lambda: find_viewer() is None, 3)
         try:
+            for f in tmp_dir.glob("*"):
+                f.unlink()
             tmp_dir.rmdir()
         except OSError:
             pass
