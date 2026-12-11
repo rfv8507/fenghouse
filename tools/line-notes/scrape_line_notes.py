@@ -551,6 +551,7 @@ def more_photos(win, args, out, debug_dir):
         if meta.get("morePhotos"):
             continue  # 補抓過了
         idx0 = int(name) - 1
+        log(f"… {name} 找第 {idx0 + shift + 1} 則附近")
         photo_dir = folder / "photos"
         have = len(list(photo_dir.glob("*.jpg"))) if photo_dir.exists() else 0
 
@@ -657,7 +658,11 @@ def main():
             log(f"\n✗ 停止：{e}")
             return 1
         except pyautogui.FailSafeException:
-            print("\n已中止（滑鼠移到左上角）。再執行一次會接著補抓。")
+            log("\n已中止（滑鼠移到左上角）。再執行一次會接著補抓。")
+            return 1
+        except Exception:
+            import traceback
+            log("\n✗ 程式出錯：\n" + traceback.format_exc())
             return 1
 
     cutoff = None
