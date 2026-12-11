@@ -2,6 +2,8 @@
 原始照片不會被改動。用法：py tools/line-notes/pack_photos.py
 """
 import io
+import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -10,11 +12,18 @@ from PIL import Image, ImageOps
 HERE = Path(__file__).resolve().parent
 EXPORT = HERE / "export"
 OUT = EXPORT / "photo-thumbs.zip"
+# 只打包清單裡的記事：py pack_photos.py more-photos.json
+ONLY = None
+if len(sys.argv) > 1:
+    ONLY = {f"{int(x):04d}" for x in json.loads((EXPORT / sys.argv[1]).read_text(encoding="utf-8"))}
+    OUT = EXPORT / "photo-thumbs-more.zip"
 
 notes = photos = 0
 with zipfile.ZipFile(OUT, "w", zipfile.ZIP_STORED) as z:
     for d in sorted(p for p in EXPORT.iterdir() if p.is_dir() and p.name.isdigit()):
         pdir = d / "photos"
+        if ONLY is not None and d.name not in ONLY:
+            continue
         if not pdir.is_dir():
             continue
         notes += 1

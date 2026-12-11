@@ -23,6 +23,7 @@ LINE 記事本的文字不能複製，所以程式會截圖、再用 Windows 內
     --no-photos      只抓文字
     --redo           已經抓過的也重抓（覆蓋）
     --out 資料夾      輸出位置，預設 tools/line-notes/export
+    --more-photos 檔案  照清單（json，例如 ["0012", "0345"]）回頭補抓這些記事後面的照片
 """
 
 import argparse
@@ -291,7 +292,22 @@ def shrink(src, dst):
         im.save(dst, "JPEG", quality=82, optimize=True)
 
 
-def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
+def next_photo(viewer):
+    """切到下一張：先按鍵盤右鍵，沒反應就點右邊的箭頭。成功回傳 True"""
+    m = VIEWER_TITLE.search(viewer.window_text() or "")
+    cur = int(m.group(1)) if m else -1
+    vl, vt, vr, vb = rect(viewer)
+    pyautogui.moveTo((vl + vr) // 2, (vt + vb) // 2)
+    pyautogui.press("right")
+    nxt = lambda: (m := VIEWER_TITLE.search(viewer.window_text() or "")) and int(m.group(1)) != cur
+    if wait(nxt, 2):
+        return True
+    pyautogui.click(vr - 40, (vt + vb) // 2)
+    return bool(wait(nxt, 2))
+
+
+def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir, skip=0, first_num=1):
+    """skip：前面幾張已經存過，跳過不存；first_num：新存的照片從幾號開始編"""
     lst = note_list(win)
     lt = rect(lst)[1]
     lst, item = scroll_item_to(win, idx, lt + 120 - grid_offset)
@@ -305,7 +321,17 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
         print("   （點了照片但沒有打開檢視器，這則略過照片）")
         return 0
     total = int(VIEWER_TITLE.search(viewer.window_text()).group(2))
-    want = min(total, max_photos)
+    if skip >= total:
+        try:
+            viewer.close()
+        except Exception:
+            pass
+        wait(lambda: find_viewer() is None, 3)
+        return 0
+    for _ in range(skip):  # 跳過已經存過的
+        if not next_photo(viewer):
+            break
+    want = min(total - skip, max_photos)
     photo_dir = folder / "photos"
     tmp_dir = folder / "_raw"
     photo_dir.mkdir(exist_ok=True)
@@ -314,8 +340,6 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
     fails = 0
     try:
         for k in range(1, want + 1):
-            title = viewer.window_text()
-            cur = int(VIEWER_TITLE.search(title).group(1))
             raw = tmp_dir / f"{k:02d}.jpg"
             for old in tmp_dir.glob(raw.stem + "*"):
                 old.unlink()
@@ -328,7 +352,7 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
                     break
             else:
                 try:
-                    shrink(got, photo_dir / f"{saved + 1:02d}.jpg")
+                    shrink(got, photo_dir / f"{first_num + saved:02d}.jpg")
                     saved += 1
                 except Exception:
                     print(f"   （第 {k} 張不是照片，可能是影片，跳過）")
@@ -339,16 +363,9 @@ def download_photos(win, idx, grid_offset, folder, max_photos, debug_dir):
                         pass
             if k == want:
                 break
-            # 下一張：先按鍵盤右鍵，沒反應就點右邊的箭頭
-            vl, vt, vr, vb = rect(viewer)
-            pyautogui.moveTo((vl + vr) // 2, (vt + vb) // 2)
-            pyautogui.press("right")
-            nxt = lambda: (m := VIEWER_TITLE.search(viewer.window_text() or "")) and int(m.group(1)) != cur
-            if not wait(nxt, 2):
-                pyautogui.click(vr - 40, (vt + vb) // 2)
-                if not wait(nxt, 2):
-                    print(f"   （切不到下一張，這則存了 {saved} 張）")
-                    break
+            if not next_photo(viewer):
+                print(f"   （切不到下一張，這則存了 {saved} 張）")
+                break
     finally:
         try:
             viewer.close()
@@ -466,6 +483,117 @@ def note_month(text):
     return None
 
 
+# ---------------------------------------------------------------- 補抓照片
+def similar(a, b):
+    import difflib
+    a = re.sub(r"\s+", "", a)
+    b = re.sub(r"\s+", "", b)
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def head_text(win, idx):
+    """把第 idx 則捲到最上面，辨識沒展開時看得到的文字（不含發文者那一列）。回傳 (文字, 清單, 記事)"""
+    lst = note_list(win)
+    L = rect(lst)
+    lst, item = scroll_item_to(win, idx, L[1] + 8)
+    if item is None:
+        return "", lst, None
+    l, t, r, b = rect(item)
+    L = rect(lst)
+    vt, vb = max(t, L[1]), min(b, L[3])
+    shot = grab(l, vt, r, vb)
+    grid = photo_grid_top(shot, 50)
+    lines = ocr(shot.crop((0, 0, shot.width, grid or shot.height)))
+    text = "\n".join(s_ for s_, bx in lines if bx[1] >= 45 and not re.search(r"更多|示更|顯示", s_))
+    return text, lst, item
+
+
+def saved_head(folder, n_lines):
+    """之前抓到的原始辨識文字前幾行（有 note.orig.txt 用它，因為 note.txt 可能已換成校正過的）"""
+    f = folder / "note.orig.txt"
+    if not f.exists():
+        f = folder / "note.txt"
+    lines = [x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return "\n".join(lines[:n_lines])
+
+
+def more_photos(win, args, out, debug_dir):
+    """照清單（--more-photos 檔案）回頭補抓指定記事的照片：前面已經存過的跳過，往後再存 --max-photos 張。
+    記事本後來有新增記事的話，編號會往後移，所以每則都先比對文字確認是同一則。"""
+    targets = json.loads(Path(args.more_photos).read_text(encoding="utf-8"))
+    targets = sorted(f"{int(x):04d}" for x in targets)
+    shift = 0
+    ok = miss = 0
+    for name in targets:
+        folder = out / name
+        if not folder.exists():
+            print(f"✗ {name}  找不到資料夾，略過")
+            continue
+        meta_file = folder / "meta.json"
+        meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+        if meta.get("morePhotos"):
+            continue  # 補抓過了
+        idx0 = int(name) - 1
+        photo_dir = folder / "photos"
+        have = len(list(photo_dir.glob("*.jpg"))) if photo_dir.exists() else 0
+
+        # 找到同一則：先試目前的位移，再往後、往前找
+        found = None
+        for d in [shift] + [shift + k for k in range(1, 31)] + [shift - k for k in range(1, 6)]:
+            if idx0 + d < 0:
+                continue
+            text, lst, item = head_text(win, idx0 + d)
+            if item is None:
+                continue
+            n = max(2, len([x for x in text.splitlines() if x.strip()]))
+            if similar(text, saved_head(folder, n)) >= 0.8:
+                found = (idx0 + d, item)
+                shift = d
+                break
+        if not found:
+            miss += 1
+            print(f"✗ {name}  在記事本裡找不到同一則（可能被刪掉了），略過")
+            continue
+        idx, item = found
+
+        # 照片牆在記事裡的位置（沒展開的狀態）
+        l, t, r, b = rect(item)
+        L = rect(note_list(win))
+        shot = grab(l, max(t, L[1]), r, min(b, L[3]))
+        grid = photo_grid_top(shot, 50)
+        if grid is None:
+            print(f"✗ {name}  看不到照片，略過")
+            continue
+        grid += max(t, L[1]) - t
+        try:
+            got = download_photos(win, idx, grid, folder, args.max_photos, debug_dir, skip=have, first_num=have + 1)
+        except (Stop, pyautogui.FailSafeException):
+            raise
+        except Exception as e:
+            print(f"   （照片下載出錯：{type(e).__name__}）")
+            for _ in range(3):
+                if find_save_dialog():
+                    pyautogui.press("esc")
+                    time.sleep(0.4)
+            v = find_viewer()
+            if v:
+                try:
+                    v.close()
+                except Exception:
+                    pass
+            continue
+        meta["morePhotos"] = got
+        meta["photos"] = have + got
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        ok += 1
+        print(f"✓ {name}（現在第 {idx + 1} 則）  原本 {have} 張，補了 {got} 張")
+    print(f"\n補抓完成：{ok} 則，找不到 {miss} 則。")
+    print("下一步：雙擊 6-pack-photos.bat 打包照片，跟 Claude 說一聲。")
+    return 0
+
+
 # ---------------------------------------------------------------- 主程式
 def main():
     ap = argparse.ArgumentParser(description="抓 LINE 電腦版記事本的房源")
@@ -475,6 +603,7 @@ def main():
     ap.add_argument("--no-photos", action="store_true")
     ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
+    ap.add_argument("--more-photos", default="", help="照這個清單（json）回頭補抓指定記事的照片")
     ap.add_argument("--until", default="115/8",
                     help="抓到這個月份為止（民國年/月），比它更早的記事連續出現 2 則就停。設 0 代表全部抓")
     args = ap.parse_args()
@@ -495,6 +624,16 @@ def main():
     win.set_focus()
     print("找到記事本視窗。5 秒後開始，期間請不要碰滑鼠鍵盤（要中止就把滑鼠移到左上角）…")
     time.sleep(5)
+
+    if args.more_photos:
+        try:
+            return more_photos(win, args, out, debug_dir)
+        except Stop as e:
+            print(f"\n✗ 停止：{e}")
+            return 1
+        except pyautogui.FailSafeException:
+            print("\n已中止（滑鼠移到左上角）。再執行一次會接著補抓。")
+            return 1
 
     cutoff = None
     if args.until and args.until != "0":
