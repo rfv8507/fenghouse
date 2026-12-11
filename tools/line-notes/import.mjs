@@ -37,6 +37,9 @@ const STATE_FILE = path.join(DIR, "import-state.json");
 // 用來排除門牌、謄本、大樓外觀等不能公開的照片。沒有這個檔案就照舊傳前幾張。
 const PICK_FILE = path.join(DIR, "photo-pick.json");
 const PICK = fs.existsSync(PICK_FILE) ? JSON.parse(fs.readFileSync(PICK_FILE, "utf8")) : null;
+// 每日檢查（daily_check.py）發現記事本上狀態改了、但還沒上傳的物件：{ "0028": "自租下", ... }
+const OVERRIDE_FILE = path.join(DIR, "status-overrides.json");
+const OVERRIDES = fs.existsSync(OVERRIDE_FILE) ? JSON.parse(fs.readFileSync(OVERRIDE_FILE, "utf8")) : {};
 
 if (!STATUSES.includes(STATUS)) fail(`--status 必須是：${STATUSES.join("、")}`);
 if (!fs.existsSync(DIR)) fail(`找不到資料夾 ${DIR}，請先執行 python tools/line-notes/scrape_line_notes.py 抓記事本`);
@@ -86,7 +89,8 @@ function build(note) {
   else if (data.rent < 1000) problems.push(`租金讀成 ${data.rent}，看起來不對`);
   if (!data.district) problems.push("沒有行政區");
   if (!data.layout && !data.type) problems.push("沒有格局");
-  return { data, warnings, problems, ...statusOf(fields, note.text) };
+  const st = OVERRIDES[note.folder] ? { status: OVERRIDES[note.folder], statusWhy: "每日檢查：記事本上的狀態改了" } : statusOf(fields, note.text);
+  return { data, warnings, problems, ...st };
 }
 
 // 上架與否：記事裡有寫狀態就照寫的；寫「已租出」之類的算「自租下」；都沒寫就用 --status（預設上架）
