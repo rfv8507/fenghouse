@@ -546,7 +546,13 @@ def more_photos(win, args, out, debug_dir):
     log(f"===== {time.strftime('%Y-%m-%d %H:%M')} 開始補抓 =====")
     targets = json.loads(Path(args.more_photos).read_text(encoding="utf-8"))
     targets = sorted(f"{int(x):04d}" for x in targets)
-    shift = 0
+    # 進度：記事本新增記事造成的編號位移、找不到的記事。下次接著用，找不到的排到最後再試
+    state_file = debug_dir / "more-photos-state.json"
+    state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+    shift = int(state.get("shift", 0))
+    notfound = set(state.get("notfound", []))
+    save_state = lambda: state_file.write_text(json.dumps({"shift": shift, "notfound": sorted(notfound)}, ensure_ascii=False), encoding="utf-8")
+    targets = [t for t in targets if t not in notfound] + [t for t in targets if t in notfound]
     ok = miss = 0
     for name in targets:
         folder = out / name
@@ -565,7 +571,7 @@ def more_photos(win, args, out, debug_dir):
         # 找到同一則：先試目前的位移，再往後、往前找
         found = None
         tried = []
-        for d in [shift] + [shift + k for k in range(1, 31)] + [shift - k for k in range(1, 6)]:
+        for d in [shift] + [shift + k for k in range(1, 21)] + [shift - k for k in range(1, 11)]:
             if idx0 + d < 0:
                 continue
             try:
@@ -584,17 +590,21 @@ def more_photos(win, args, out, debug_dir):
             if score >= 0.9:  # 幾乎一樣，就是這則
                 found = (idx0 + d, item, score)
                 break
-            if score >= 0.75 and (found is None or score > found[2]):
+            if score >= 0.7 and (found is None or score > found[2]):
                 found = (idx0 + d, item, score)  # 先記著，看附近有沒有更像的
             if len(tried) == 1 and LOG:
                 with open(LOG, "a", encoding="utf-8") as f:
                     f.write(f"  {name} 第一次比對看到的文字：{text[:120]!r}\n  之前存的：{saved_head(folder, n + 3)[:120]!r}\n")
         if not found:
+            notfound.add(name)
+            save_state()
             miss += 1
             log(f"✗ {name}  在記事本裡找不到同一則，略過（比對分數 {' '.join(tried[:8])}…）")
             continue
         idx, _, _ = found
         shift = idx - idx0
+        notfound.discard(name)
+        save_state()
         try:
             _, item = scroll_item_to(win, idx, rect(note_list(win))[1] + 8)
         except (Stop, pyautogui.FailSafeException):
