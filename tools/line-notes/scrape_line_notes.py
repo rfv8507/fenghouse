@@ -485,12 +485,24 @@ def note_month(text):
 
 # ---------------------------------------------------------------- 補抓照片
 def similar(a, b):
+    """a（沒展開時看到的文字）有多少比例出現在 b（之前存的文字開頭）裡。0～1"""
     import difflib
-    a = re.sub(r"\s+", "", a)
-    b = re.sub(r"\s+", "", b)
-    if not a or not b:
+    a = re.sub(r"[\s.…]+", "", a)
+    b = re.sub(r"[\s.…]+", "", b)
+    if len(a) < 6 or not b:
         return 0.0
-    return difflib.SequenceMatcher(None, a, b).ratio()
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return sum(m.size for m in sm.get_matching_blocks()) / len(a)
+
+
+LOG = None
+
+
+def log(msg):
+    print(msg)
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(msg + "\n")
 
 
 def head_text(win, idx):
@@ -522,6 +534,9 @@ def saved_head(folder, n_lines):
 def more_photos(win, args, out, debug_dir):
     """照清單（--more-photos 檔案）回頭補抓指定記事的照片：前面已經存過的跳過，往後再存 --max-photos 張。
     記事本後來有新增記事的話，編號會往後移，所以每則都先比對文字確認是同一則。"""
+    global LOG
+    LOG = debug_dir / "more-photos.log"
+    log(f"===== {time.strftime('%Y-%m-%d %H:%M')} 開始補抓 =====")
     targets = json.loads(Path(args.more_photos).read_text(encoding="utf-8"))
     targets = sorted(f"{int(x):04d}" for x in targets)
     shift = 0
@@ -529,7 +544,7 @@ def more_photos(win, args, out, debug_dir):
     for name in targets:
         folder = out / name
         if not folder.exists():
-            print(f"✗ {name}  找不到資料夾，略過")
+            log(f"✗ {name}  找不到資料夾，略過")
             continue
         meta_file = folder / "meta.json"
         meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
@@ -541,22 +556,32 @@ def more_photos(win, args, out, debug_dir):
 
         # 找到同一則：先試目前的位移，再往後、往前找
         found = None
+        tried = []
         for d in [shift] + [shift + k for k in range(1, 31)] + [shift - k for k in range(1, 6)]:
             if idx0 + d < 0:
                 continue
             text, lst, item = head_text(win, idx0 + d)
             if item is None:
+                tried.append(f"{idx0 + d + 1}:沒有這則")
                 continue
-            n = max(2, len([x for x in text.splitlines() if x.strip()]))
-            if similar(text, saved_head(folder, n)) >= 0.8:
-                found = (idx0 + d, item)
-                shift = d
+            n = len([x for x in text.splitlines() if x.strip()])
+            score = similar(text, saved_head(folder, n + 3))
+            tried.append(f"{idx0 + d + 1}:{score:.2f}")
+            if score >= 0.9:  # 幾乎一樣，就是這則
+                found = (idx0 + d, item, score)
                 break
+            if score >= 0.75 and (found is None or score > found[2]):
+                found = (idx0 + d, item, score)  # 先記著，看附近有沒有更像的
+            if len(tried) == 1 and LOG:
+                with open(LOG, "a", encoding="utf-8") as f:
+                    f.write(f"  {name} 第一次比對看到的文字：{text[:120]!r}\n  之前存的：{saved_head(folder, n + 3)[:120]!r}\n")
         if not found:
             miss += 1
-            print(f"✗ {name}  在記事本裡找不到同一則（可能被刪掉了），略過")
+            log(f"✗ {name}  在記事本裡找不到同一則，略過（比對分數 {' '.join(tried[:8])}…）")
             continue
-        idx, item = found
+        idx, _, _ = found
+        shift = idx - idx0
+        _, item = scroll_item_to(win, idx, rect(note_list(win))[1] + 8)
 
         # 照片牆在記事裡的位置（沒展開的狀態）
         l, t, r, b = rect(item)
@@ -564,7 +589,7 @@ def more_photos(win, args, out, debug_dir):
         shot = grab(l, max(t, L[1]), r, min(b, L[3]))
         grid = photo_grid_top(shot, 50)
         if grid is None:
-            print(f"✗ {name}  看不到照片，略過")
+            log(f"✗ {name}  看不到照片，略過")
             continue
         grid += max(t, L[1]) - t
         try:
@@ -572,7 +597,7 @@ def more_photos(win, args, out, debug_dir):
         except (Stop, pyautogui.FailSafeException):
             raise
         except Exception as e:
-            print(f"   （照片下載出錯：{type(e).__name__}）")
+            log(f"   {name}（照片下載出錯：{type(e).__name__}: {e}）")
             for _ in range(3):
                 if find_save_dialog():
                     pyautogui.press("esc")
@@ -588,8 +613,8 @@ def more_photos(win, args, out, debug_dir):
         meta["photos"] = have + got
         meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         ok += 1
-        print(f"✓ {name}（現在第 {idx + 1} 則）  原本 {have} 張，補了 {got} 張")
-    print(f"\n補抓完成：{ok} 則，找不到 {miss} 則。")
+        log(f"✓ {name}（現在第 {idx + 1} 則）  原本 {have} 張，補了 {got} 張")
+    log(f"\n補抓完成：{ok} 則，找不到 {miss} 則。")
     print("下一步：雙擊 6-pack-photos.bat 打包照片，跟 Claude 說一聲。")
     return 0
 
@@ -629,7 +654,7 @@ def main():
         try:
             return more_photos(win, args, out, debug_dir)
         except Stop as e:
-            print(f"\n✗ 停止：{e}")
+            log(f"\n✗ 停止：{e}")
             return 1
         except pyautogui.FailSafeException:
             print("\n已中止（滑鼠移到左上角）。再執行一次會接著補抓。")
