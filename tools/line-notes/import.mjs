@@ -87,20 +87,21 @@ function statusOf(fields, text) {
   if (fields.status) return { status: fields.status, statusWhy: "記事有寫狀態" };
   const t = text.replace(/\s/g, "");
   for (const s of ["禁上各大平台", "自住下", "自租下"]) if (t.includes(s)) return { status: s, statusWhy: `記事裡有「${s}」` };
-  const ban = t.match(/(?:🈲|禁止?)上?各大平台/);
+  const ban = t.match(/(?:🈲|禁)[\s止不發上行銷刊登]*[各更個]大平台|各大平台先不要?上|先不[行銷上發刊登]*各大平台|不(?:可以?|能)[上刊登發]*任何平台|🈲行銷|不行銷/);
   if (ban) return { status: "禁上各大平台", statusWhy: `記事裡有「${ban[0]}」` };
-  const m = t.match(/已(?:經)?(?:出租|租出|租掉|成交|下架)|租掉了|已租(?!金)/);
+  const m = t.match(/已(?:經)?(?:出租|租出|租掉|成交|下架)|租掉了|已租(?!金)|簽約下|收定下|已收定/);
   if (m) return { status: "自租下", statusWhy: `記事裡有「${m[0]}」` };
   return { status: STATUS, statusWhy: "" };
 }
 
-// 同一間（同地址＋同標題＋同樓層）貼了好幾次時，只留最新的一則，其他則的照片併進來
+// 同一間（同完整地址＋同標題＋同樓層＋同房號＋同租金）貼了好幾次時，只留最新的一則，其他則的照片併進來
 // （例如同一棟分成兩則記事、各放不同房型的照片）
 function dedupe(items) {
   const groups = new Map();
   for (const it of items) {
     const room = (it.note.text.match(/房號[:：]\s*([^\n（(]*)/) || [])[1] || "";
-    const k = `${it.data.address}|${it.data.title}|${it.data.floor}|${room.trim()}|${it.data.rent}`;
+    const addr = (it.note.text.match(/地址[:：]\s*([^\n]*)/) || [])[1] || it.data.address || "";
+    const k = `${addr.replace(/\s/g, "")}|${it.data.title}|${it.data.floor}|${room.trim()}|${it.data.rent}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(it);
   }
