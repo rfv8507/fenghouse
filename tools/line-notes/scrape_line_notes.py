@@ -507,14 +507,21 @@ def log(msg):
 
 def head_text(win, idx):
     """把第 idx 則捲到最上面，辨識沒展開時看得到的文字（不含發文者那一列）。回傳 (文字, 清單, 記事)"""
-    lst = note_list(win)
-    L = rect(lst)
-    lst, item = scroll_item_to(win, idx, L[1] + 8)
-    if item is None:
-        return "", lst, None
-    l, t, r, b = rect(item)
-    L = rect(lst)
-    vt, vb = max(t, L[1]), min(b, L[3])
+    item = None
+    for _ in range(4):  # 剛載入更多記事時位置會跳，捲到看得到為止
+        lst = note_list(win)
+        L = rect(lst)
+        lst, item = scroll_item_to(win, idx, L[1] + 8)
+        if item is None:
+            return "", lst, None
+        l, t, r, b = rect(item)
+        L = rect(lst)
+        vt, vb = max(t, L[1]), min(b, L[3])
+        if vb - vt >= 60:
+            break
+        time.sleep(0.5)
+    else:
+        return "", lst, item
     shot = grab(l, vt, r, vb)
     grid = photo_grid_top(shot, 50)
     lines = ocr(shot.crop((0, 0, shot.width, grid or shot.height)))
@@ -561,7 +568,13 @@ def more_photos(win, args, out, debug_dir):
         for d in [shift] + [shift + k for k in range(1, 31)] + [shift - k for k in range(1, 6)]:
             if idx0 + d < 0:
                 continue
-            text, lst, item = head_text(win, idx0 + d)
+            try:
+                text, lst, item = head_text(win, idx0 + d)
+            except (Stop, pyautogui.FailSafeException):
+                raise
+            except Exception as e:
+                tried.append(f"{idx0 + d + 1}:錯誤 {type(e).__name__}")
+                continue
             if item is None:
                 tried.append(f"{idx0 + d + 1}:沒有這則")
                 continue
@@ -582,11 +595,20 @@ def more_photos(win, args, out, debug_dir):
             continue
         idx, _, _ = found
         shift = idx - idx0
-        _, item = scroll_item_to(win, idx, rect(note_list(win))[1] + 8)
+        try:
+            _, item = scroll_item_to(win, idx, rect(note_list(win))[1] + 8)
+        except (Stop, pyautogui.FailSafeException):
+            raise
+        except Exception as e:
+            log(f"✗ {name}  捲動出錯（{type(e).__name__}），略過")
+            continue
 
         # 照片牆在記事裡的位置（沒展開的狀態）
         l, t, r, b = rect(item)
         L = rect(note_list(win))
+        if min(b, L[3]) - max(t, L[1]) < 60:
+            log(f"✗ {name}  捲動後看不到這則，略過")
+            continue
         shot = grab(l, max(t, L[1]), r, min(b, L[3]))
         grid = photo_grid_top(shot, 50)
         if grid is None:
