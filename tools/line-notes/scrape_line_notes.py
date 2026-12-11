@@ -495,6 +495,14 @@ def similar(a, b):
     return sum(m.size for m in sm.get_matching_blocks()) / len(a)
 
 
+def addr_line(text):
+    """地址那一行，去掉「地址：台中市」這些每則都一樣的字"""
+    for x in text.splitlines():
+        if "地址" in x or "地" in x[:2]:
+            return re.sub(r"^.*?地[址]?[:：]?\s*(台中市)?", "", x)
+    return ""
+
+
 LOG = None
 
 
@@ -551,7 +559,24 @@ def more_photos(win, args, out, debug_dir):
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     shift = int(state.get("shift", 0))
     notfound = set(state.get("notfound", []))
-    save_state = lambda: state_file.write_text(json.dumps({"shift": shift, "notfound": sorted(notfound)}, ensure_ascii=False), encoding="utf-8")
+    save_state = lambda: state_file.write_text(json.dumps({"shift": shift, "notfound": sorted(notfound)}, ensure_ascii=False), encoding="utf-8")  # redo 處理完就不留
+    redo = state.get("redo", {})  # 之前可能比對錯的：{記事: 原本的照片張數}，把後來補的刪掉重抓
+    for name, keep_n in list(redo.items()):
+        folder = out / name
+        pdir = folder / "photos"
+        if pdir.exists():
+            for f in pdir.glob("*.jpg"):
+                if f.stem.isdigit() and int(f.stem) > int(keep_n):
+                    f.unlink()
+        mf = folder / "meta.json"
+        if mf.exists():
+            m = json.loads(mf.read_text(encoding="utf-8"))
+            m.pop("morePhotos", None)
+            m["photos"] = int(keep_n)
+            mf.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"  {name} 之前補的照片可能抓錯，刪掉重抓")
+    if redo:
+        redo = {}
     targets = [t for t in targets if t not in notfound] + [t for t in targets if t in notfound]
     ok = miss = 0
     for name in targets:
@@ -585,13 +610,19 @@ def more_photos(win, args, out, debug_dir):
                 tried.append(f"{idx0 + d + 1}:沒有這則")
                 continue
             n = len([x for x in text.splitlines() if x.strip()])
-            score = similar(text, saved_head(folder, n + 3))
-            tried.append(f"{idx0 + d + 1}:{score:.2f}")
-            if score >= 0.9:  # 幾乎一樣，就是這則
-                found = (idx0 + d, item, score)
+            saved = saved_head(folder, n + 3)
+            score = similar(text, saved)
+            # 很多記事開頭格式都一樣，所以地址那一行要特別像才算
+            a1, a2 = addr_line(text), addr_line(saved)
+            ascore = similar(a1, a2) if a1 and a2 else None
+            tried.append(f"{idx0 + d + 1}:{score:.2f}/{'-' if ascore is None else f'{ascore:.2f}'}")
+            good = score >= 0.9 and (ascore is None or ascore >= 0.9)
+            ok_ = (ascore is not None and ascore >= 0.85 and score >= 0.6) or (ascore is None and score >= 0.9)
+            if good:  # 幾乎一樣，就是這則
+                found = (idx0 + d, item, score + (ascore or 0))
                 break
-            if score >= 0.7 and (found is None or score > found[2]):
-                found = (idx0 + d, item, score)  # 先記著，看附近有沒有更像的
+            if ok_ and (found is None or score + (ascore or 0) > found[2]):
+                found = (idx0 + d, item, score + (ascore or 0))  # 先記著，看附近有沒有更像的
             if len(tried) == 1 and LOG:
                 with open(LOG, "a", encoding="utf-8") as f:
                     f.write(f"  {name} 第一次比對看到的文字：{text[:120]!r}\n  之前存的：{saved_head(folder, n + 3)[:120]!r}\n")
