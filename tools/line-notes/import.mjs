@@ -33,6 +33,10 @@ const MAX_PHOTOS = Number(opt("--max-photos", 3));
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const STATE_FILE = path.join(DIR, "import-state.json");
+// 挑過的照片：{ "0001": ["02.jpg", "05.jpg"], ... }。有列在裡面的記事只傳這些照片（空陣列＝不傳照片），
+// 用來排除門牌、謄本、大樓外觀等不能公開的照片。沒有這個檔案就照舊傳前幾張。
+const PICK_FILE = path.join(DIR, "photo-pick.json");
+const PICK = fs.existsSync(PICK_FILE) ? JSON.parse(fs.readFileSync(PICK_FILE, "utf8")) : null;
 
 if (!STATUSES.includes(STATUS)) fail(`--status 必須是：${STATUSES.join("、")}`);
 if (!fs.existsSync(DIR)) fail(`找不到資料夾 ${DIR}，請先執行 python tools/line-notes/scrape_line_notes.py 抓記事本`);
@@ -50,9 +54,12 @@ function loadNotes() {
     const text = fs.readFileSync(textFile, "utf8").replace(/^﻿/, "").trim();
     const meta = fs.existsSync(path.join(folder, "meta.json")) ? JSON.parse(fs.readFileSync(path.join(folder, "meta.json"), "utf8")) : {};
     const photoDir = path.join(folder, "photos");
-    const photos = fs.existsSync(photoDir)
-      ? fs.readdirSync(photoDir).filter((f) => /\.(jpe?g|png|webp)$/i.test(f)).sort().map((f) => path.join(photoDir, f))
-      : [];
+    let files = fs.existsSync(photoDir) ? fs.readdirSync(photoDir).filter((f) => /\.(jpe?g|png|webp)$/i.test(f)).sort() : [];
+    if (PICK && PICK[name]) {
+      const pick = PICK[name].map((f) => f.replace(/\.[^.]+$/, "").toLowerCase());
+      files = files.filter((f) => pick.includes(f.replace(/\.[^.]+$/, "").toLowerCase()));
+    }
+    const photos = files.map((f) => path.join(photoDir, f));
     const key = crypto.createHash("sha1").update(text.replace(/\s+/g, "")).digest("hex").slice(0, 16);
     const textImage = fs.existsSync(path.join(folder, "text.png")) ? `${name}/text.png` : "";
     notes.push({ folder: name, text, meta, photos, key, textImage });
