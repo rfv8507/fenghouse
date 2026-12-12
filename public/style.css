@@ -457,3 +457,11 @@ body.has-tray main { padding-bottom: 120px; }
 @media (max-width: 680px) { .pg-num, .pg-step { min-width: 40px; height: 40px; padding: 0 10px; font-size: 14px; } .pager:not(:empty) { gap: 6px; } }
 .pg-arrow { display: none; font-size: 22px; line-height: 1; }
 @media (max-width: 680px) { .pg-word { display: none; } .pg-arrow { display: inline; } .pager:not(:empty) { flex-wrap: nowrap; } }
+.pg-jump { display: inline-flex; align-items: center; gap: 8px; margin-left: 12px; font-size: 15px; color: var(--stone); }
+.pg-jump label { display: inline-flex; align-items: center; gap: 6px; }
+.pg-jump input { width: 64px; height: 44px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); text-align: center; font-size: 15px; color: var(--ink); -moz-appearance: textfield; }
+.pg-jump input::-webkit-outer-spin-button, .pg-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.pg-jump input:focus { outline: none; border-color: var(--pine); }
+.pg-jump button { height: 44px; padding: 0 14px; border: 1px solid var(--pine); border-radius: var(--r); background: var(--white); color: var(--pine); font-size: 15px; cursor: pointer; }
+.pg-jump button:hover { background: var(--ok-bg); }
+@media (max-width: 680px) { .pager:not(:empty) { flex-wrap: wrap; } .pg-jump { flex-basis: 100%; justify-content: center; margin: 6px 0 0; } .pg-jump input, .pg-jump button { height: 40px; } }

@@ -437,15 +437,25 @@
       out += n === page ? `<span class="pg-num current" aria-current="page">${n}</span>` : `<button type="button" class="pg-num" data-page="${n}" aria-label="第 ${n} 頁">${n}</button>`;
       prev = n;
     }
-    return `<button type="button" class="pg-step" data-page="${page - 1}" ${page === 1 ? "disabled" : ""} aria-label="上一頁"><span class="pg-word">上一頁</span><span class="pg-arrow" aria-hidden="true">‹</span></button>${out}<button type="button" class="pg-step" data-page="${page + 1}" ${page === pages ? "disabled" : ""} aria-label="下一頁"><span class="pg-word">下一頁</span><span class="pg-arrow" aria-hidden="true">›</span></button>`;
+    return `<button type="button" class="pg-step" data-page="${page - 1}" ${page === 1 ? "disabled" : ""} aria-label="上一頁"><span class="pg-word">上一頁</span><span class="pg-arrow" aria-hidden="true">‹</span></button>${out}<button type="button" class="pg-step" data-page="${page + 1}" ${page === pages ? "disabled" : ""} aria-label="下一頁"><span class="pg-word">下一頁</span><span class="pg-arrow" aria-hidden="true">›</span></button>
+      <form class="pg-jump" data-pages="${pages}" novalidate><label>跳到第<input type="number" inputmode="numeric" min="1" max="${pages}" name="p" aria-label="輸入頁碼，共 ${pages} 頁">頁</label><button type="submit">前往</button></form>`;
   }
-  $("#pager").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-page]");
-    if (!b || b.disabled) return;
-    page = Number(b.dataset.page);
+  function goPage(n) {
+    page = n;
     renderList(currentRoute === "saved");
     const top = $("#list-view").getBoundingClientRect().top + scrollY - ($(".site-header").offsetHeight || 0) - 12;
     window.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  $("#pager").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-page]");
+    if (b && !b.disabled) goPage(Number(b.dataset.page));
+  });
+  // 自己輸入頁碼：超出範圍就跳到第一頁或最後一頁
+  $("#pager").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, n = Math.round(Number(f.p.value));
+    if (!n) { f.p.focus(); return; }
+    goPage(Math.min(Math.max(1, n), Number(f.dataset.pages)));
   });
 
   function renderList(onlySaved) {
