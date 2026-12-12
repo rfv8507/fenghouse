@@ -119,9 +119,13 @@ def scroll_item_to(win, idx, target_top, tol=40):
             wheel(lst, 10)
             items = note_items(lst)
             if len(items) == before:
-                wheel(lst, 10)
-                items = note_items(lst)
-                if len(items) == before:
+                for _ in range(5):  # LINE 載入更多記事有時要等一下
+                    time.sleep(1.0)
+                    wheel(lst, 10)
+                    items = note_items(lst)
+                    if len(items) > before:
+                        break
+                else:
                     return lst, None
         item = items[idx]
         top = item.rectangle().top
@@ -503,6 +507,74 @@ def addr_line(text):
     return ""
 
 
+def note_date(text):
+    """記事開頭的「115/10/3」→ (10, 3)。文字辨識常把 9 讀成 q"""
+    found = []
+    for line in text.splitlines()[:5]:
+        line = line.replace("q", "9").replace("Q", "9")
+        m = re.search(r"(\d{1,3})\s*[/／]\s*(\d{1,2})\s*[/／]\s*(\d{1,2})", line)
+        if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31:
+            d = int(m.group(2)), int(m.group(3))
+            if re.search(r"今|物件", line):
+                return d  # 「115/10/3今日物件」那行最準
+            if not re.search(r"簽|約|租|定|[-~～]", line):
+                found.append(d)  # 「簽約下115/12/1-116/11/30」這種是租約日期，不算
+    return found[0] if found else None
+
+
+def addr_key(line):
+    """地址裡的數字（路段、巷、號、樓），用來分辨同一棟不同戶"""
+    line = re.sub(r"[一二三四五六七八九十]", lambda m: str("一二三四五六七八九十".index(m.group()) + 1), line)
+    line = line.translate(str.maketrans("qQoOlI", "990011"))
+    line = re.sub(r"[(（].*$", "", line)
+    return tuple(re.findall(r"\d+", line))
+
+
+def same_note(text, saved, want_date):
+    """沒展開時看到的文字 text 是不是之前存的 saved 那則。回傳 (是不是, 分數)"""
+    n = len([x for x in text.splitlines() if x.strip()])
+    saved = "\n".join([x for x in saved.splitlines() if x.strip()][: n + 3])
+    score = similar(text, saved)
+    a1, a2 = addr_line(text), addr_line(saved)
+    ascore = similar(a1, a2) if a1 and a2 else None
+    k1, k2 = addr_key(a1), addr_key(a2)
+    d = note_date(text)
+    same_addr = (bool(k1) and k1 == k2 and (ascore or 0) >= 0.7) or (len(k1) >= 2 and k2[:len(k1)] == k1 and (ascore or 0) >= 0.85)
+    no_digits = not k1 and not k2 and (ascore or 0) >= 0.95
+    no_addr = not a1 and not a2 and score >= 0.95
+    same_date = d is None or want_date is None or d == want_date
+    ok = (same_addr or no_digits or no_addr) and same_date and score >= 0.6
+    return ok, score + (ascore or 0)
+
+
+def folder_index(out):
+    """每個資料夾的地址數字、日期、開頭文字，用來認出記事本上的某一則是哪個資料夾"""
+    info = {}
+    for f in sorted(out.iterdir()):
+        if f.is_dir() and f.name.isdigit() and (f / "note.txt").exists():
+            head = saved_head(f, 12)
+            info[f.name] = (addr_key(addr_line(head)), note_date(head), head)
+    return info
+
+
+def which_folder(text, info, near):
+    """看到的文字是哪個資料夾的記事（認不出來回傳 None）。一樣像的話選編號離 near 最近的"""
+    k = addr_key(addr_line(text))
+    if not k:
+        return None
+    d = note_date(text)
+    best = None
+    for name, (k2, d2, head) in info.items():
+        if k2 != k or (d and d2 and d != d2):
+            continue
+        ok, sc = same_note(text, head, d2)
+        if ok:
+            key = (round(sc, 2), -abs(int(name) - 1 - near))
+            if best is None or key > best[0]:
+                best = (key, name)
+    return best[1] if best else None
+
+
 LOG = None
 
 
@@ -578,6 +650,7 @@ def more_photos(win, args, out, debug_dir):
     if redo:
         redo = {}
     targets = [t for t in targets if t not in notfound] + [t for t in targets if t in notfound]
+    idx_info = folder_index(out)
     ok = miss = 0
     for name in targets:
         folder = out / name
@@ -593,44 +666,98 @@ def more_photos(win, args, out, debug_dir):
         photo_dir = folder / "photos"
         have = len(list(photo_dir.glob("*.jpg"))) if photo_dir.exists() else 0
 
-        # 找到同一則：先試目前的位移，再往後、往前找
+        # 找到同一則。記事本是新的在上面，所以照記事開頭的日期決定往上或往下找；
+        # 同一天的記事再逐則比對地址（門牌數字要一樣）
+        saved_full = saved_head(folder, 12)
+        want_date = note_date(saved_full)
+        expect = idx0 + shift
         found = None
         tried = []
-        for d in [shift] + [shift + k for k in range(1, 21)] + [shift - k for k in range(1, 11)]:
-            if idx0 + d < 0:
-                continue
+        seen = {}
+
+        def look(p):
+            """看第 p 則（從 0 算）：(是不是要找的那則, 分數, 它是哪一個資料夾, 文字)"""
+            if p < 0:
+                return None
+            if p in seen:
+                return seen[p]
             try:
-                text, lst, item = head_text(win, idx0 + d)
+                text, lst, item = head_text(win, p)
             except (Stop, pyautogui.FailSafeException):
                 raise
             except Exception as e:
-                tried.append(f"{idx0 + d + 1}:錯誤 {type(e).__name__}")
-                continue
+                tried.append(f"{p + 1}:錯誤 {type(e).__name__}")
+                seen[p] = None
+                return None
             if item is None:
-                tried.append(f"{idx0 + d + 1}:沒有這則")
-                continue
-            n = len([x for x in text.splitlines() if x.strip()])
-            saved = saved_head(folder, n + 3)
-            score = similar(text, saved)
-            # 很多記事開頭格式都一樣，所以地址那一行要特別像才算
-            a1, a2 = addr_line(text), addr_line(saved)
-            ascore = similar(a1, a2) if a1 and a2 else None
-            tried.append(f"{idx0 + d + 1}:{score:.2f}/{'-' if ascore is None else f'{ascore:.2f}'}")
-            good = score >= 0.9 and (ascore is None or ascore >= 0.9)
-            ok_ = (ascore is not None and ascore >= 0.85 and score >= 0.6) or (ascore is None and score >= 0.9)
-            if good:  # 幾乎一樣，就是這則
-                found = (idx0 + d, item, score + (ascore or 0))
+                tried.append(f"{p + 1}:沒有這則")
+                seen[p] = None
+                return None
+            match, sc = same_note(text, saved_head(folder, 12), want_date)
+            who = which_folder(text, idx_info, idx0)  # 一樣像的話算成要找的這則
+            if who is not None and who != name:
+                match = False  # 比較像別的資料夾（同地址不同房間）
+            tried.append(f"{p + 1}:{who or '?'}{' ✓' if match else ''}")
+            seen[p] = (match, sc, who, text)
+            return seen[p]
+
+        # 先認出眼前這則是哪個資料夾，算出位移直接跳過去；最多跳 12 次
+        p = expect
+        for _ in range(12):
+            r = look(p)
+            if r and r[0]:
+                found = p
                 break
-            if ok_ and (found is None or score + (ascore or 0) > found[2]):
-                found = (idx0 + d, item, score + (ascore or 0))  # 先記著，看附近有沒有更像的
-            if len(tried) == 1 and LOG:
+            who = r[2] if r else None
+            if who is None:  # 認不出來（新記事或辨識不好）：看隔壁
+                for q in (p + 1, p - 1, p + 2, p - 2):
+                    rq = look(q)
+                    if rq and rq[0]:
+                        found = q
+                        break
+                    if rq and rq[2]:
+                        who, p = rq[2], q
+                        break
+                if found is not None or who is None:
+                    break
+            nxt = p - (int(who) - 1) + idx0
+            if nxt == p or nxt < 0:
+                break
+            p = expect = nxt
+        if found is None:
+            for k in range(1, 16):  # 還是沒有：往上下各找 15 則
+                for q in (p + k, p - k):
+                    r = look(q)
+                    if r and r[0]:
+                        found = q
+                        break
+                if found is not None:
+                    break
+        if found is not None:
+            # 同一天同地址的記事常常有兩三則（不同房間），看隔壁有沒有更像的
+            cands = [q for q in range(found - 1, found + 2) if (r := look(q)) and r[0]]
+            top = max(round(seen[q][1], 2) for q in cands)
+            cands = [q for q in cands if round(seen[q][1], 2) == top]
+            if len(cands) > 1:  # 開頭一模一樣分不出來：用前後認得出來的記事算它該在哪一格
+                for q in (min(cands) - 1, max(cands) + 1, min(cands) - 2, max(cands) + 2):
+                    r = look(q)
+                    if r and r[2] and r[2] != name:
+                        expect = q - (int(r[2]) - 1) + idx0
+                        break
+            found = min(cands, key=lambda q: abs(q - expect))
+        if found is not None:
+            found = (found, None, 0)
+            if LOG:
                 with open(LOG, "a", encoding="utf-8") as f:
-                    f.write(f"  {name} 第一次比對看到的文字：{text[:120]!r}\n  之前存的：{saved_head(folder, n + 3)[:120]!r}\n")
+                    f.write(f"  {name} 對到的文字：{seen[found[0]][3][:100]!r}\n")
+        elif LOG:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(f"  {name} 要找的：{saved_full[:100]!r}\n")
         if not found:
             notfound.add(name)
             save_state()
             miss += 1
-            log(f"✗ {name}  在記事本裡找不到同一則，略過（比對分數 {' '.join(tried[:8])}…）")
+            log(f"✗ {name}  在記事本裡找不到同一則，略過（看過 {' '.join(tried[:14])}…）")
             continue
         idx, _, _ = found
         shift = idx - idx0
