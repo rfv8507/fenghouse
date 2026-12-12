@@ -240,3 +240,21 @@ fieldset input[readonly] { background: var(--paper); color: var(--stone); }
   .photos { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* 找房需求 */
+.inq-box { margin-top: 20px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 18px; }
+.inq-row { border-top: 1px solid var(--line); }
+.inq-row summary { display: flex; align-items: center; gap: 12px; padding: 10px 0; cursor: pointer; }
+.inq-when { color: var(--stone); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 92px; }
+.inq-who { flex: 1; font-weight: 500; }
+.inq-st { font-size: 13px; color: var(--pine); }
+.tag { font-size: 12px; border: 1px solid var(--pine); color: var(--pine); border-radius: 999px; padding: 0 8px; }
+.inq-ans { margin: 0 0 12px; display: grid; gap: 6px; }
+.inq-ans div { display: grid; grid-template-columns: 160px 1fr; gap: 12px; font-size: 14px; }
+.inq-ans dt { color: var(--stone); }
+.inq-ans dd { margin: 0; white-space: pre-wrap; }
+.inq-edit { display: flex; gap: 12px; align-items: flex-end; padding-bottom: 14px; flex-wrap: wrap; }
+.inq-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--stone); }
+.inq-edit .grow { flex: 1; min-width: 220px; }
+.inq-edit select, .inq-edit input { font-size: 15px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r); }
+@media (max-width: 680px) { .inq-ans div { grid-template-columns: 1fr; gap: 0; } }

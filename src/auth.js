@@ -1,3 +1,4 @@
+import { memberRef, myInquiries } from "./inquiry.js";
 // 豐找房 客人帳號：用 LINE 登入（LINE Login 頻道），收藏存在 D1
 // 需要祕密變數 LINE_LOGIN_CHANNEL_ID、LINE_LOGIN_CHANNEL_SECRET（跟 LINE 小幫手的 Messaging API 頻道是不同的頻道）
 // 只存：LINE 使用者識別碼、顯示名稱、大頭貼網址、收藏的物件編號。不存電話、Email。
@@ -119,6 +120,8 @@ export async function accountRoutes(request, env, p, isAdmin) {
     return json({
       user: user ? { name: user.name, picture: user.picture } : null,
       favorites: user ? await favorites(env, user.id) : [],
+      inquiries: user ? await myInquiries(env, user.id) : [],
+      member: user ? await memberRef(env, user.id) : "",
       admin: await isAdmin(request, env),
       lineLogin: lineLoginConfigured(env),
     });
@@ -132,6 +135,7 @@ export async function accountRoutes(request, env, p, isAdmin) {
   if (p === "/api/me/delete" && m === "POST") {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM favorites WHERE user_id = ?").bind(user.id),
+      env.DB.prepare("UPDATE inquiries SET user_id = NULL WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
     ]);
     return json({ ok: true }, 200, { "set-cookie": userCookie("", 0) });

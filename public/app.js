@@ -496,7 +496,28 @@
   const lineBtn = (next = "#/account") => me.lineLogin
     ? `<a class="btn-line-login" href="/api/auth/line/start?next=${encodeURIComponent(next)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c-5 0-9 3.2-9 7.2 0 3.6 3.2 6.6 7.5 7.1.3.1.7.2.8.5.1.2.1.6 0 .8l-.1.8c0 .2-.2.9.8.5s5.4-3.2 7.4-5.5c1.4-1.5 2-3 2-4.2 0-4-4-7.2-9-7.2Z"/></svg>用 LINE 登入</a>`
     : `<p class="account-note">LINE 登入還在設定中，暫時無法使用。收藏會先存在這台裝置上。</p>`;
-  function renderAccount() {
+  const STEPS = ["已收到", "整理中", "已傳物件", "約看房", "已成交"];
+  const dateText = (s) => new Date(s).toLocaleDateString("zh-TW", { month: "numeric", day: "numeric" });
+  function inquiriesBlock() {
+    const list = me.inquiries || [];
+    if (!list.length) return cfg.consultFormUrl
+      ? `<section class="inq"><h2>找房需求進度</h2><p class="inq-empty">還沒有填過找房需求表單。<a href="#/consult">填寫需求</a>，送出後進度會顯示在這裡。</p></section>` : "";
+    return `<section class="inq"><h2>找房需求進度</h2>${list.map((q) => {
+      const closed = q.status === "已結案";
+      const at = STEPS.indexOf(q.status);
+      return `<article class="inq-item">
+        <p class="inq-meta">${dateText(q.createdAt)} 送出${closed ? "，已結案" : ""}</p>
+        ${closed ? "" : `<ol class="inq-steps">${STEPS.map((s, i) => `<li class="${i < at ? "done" : i === at ? "now" : ""}"${i === at ? ' aria-current="step"' : ""}>${s}</li>`).join("")}</ol>`}
+        ${q.message ? `<p class="inq-msg"><span>顧問留言</span>${esc(q.message)}</p>` : ""}
+      </article>`;
+    }).join("")}</section>`;
+  }
+  async function refreshMe() {
+    const d = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (d) { me = { ...me, ...d }; if (!me.user) return; saved = new Set(d.favorites || []); persist(); }
+  }
+  function renderAccount(fresh = true) {
+    if (fresh && me.user) refreshMe().then(() => { if (currentRoute === "account") renderAccount(false); });
     document.title = "會員登入｜豐找房";
     const u = me.user;
     const nSaved = listings.filter((l) => saved.has(l.id)).length;
@@ -516,6 +537,7 @@
           ${u.picture ? `<img src="${esc(u.picture)}" alt="" width="72" height="72" referrerpolicy="no-referrer">` : ""}
           <div><h1 class="page-title">${esc(u.name || "會員")}</h1><p>已用 LINE 登入。收藏的物件存在帳號裡，換手機或電腦登入也看得到。</p></div>
         </div>
+        ${inquiriesBlock()}
         <ul class="account-links">
           <li><a href="#/saved">我的收藏<span>${nSaved} 間</span></a></li>
           ${cfg.consultFormUrl ? `<li><a href="#/consult">填寫找房需求表單</a></li>` : ""}
@@ -779,11 +801,24 @@
     const url = cfg.consultFormUrl || "";
     $("#consult-open").href = url;
     const frame = $("#consult-frame");
-    if (!frame.src && url) {
+    // 會員：把會員代碼帶進表單的隱藏欄位，送出後就能在「我的帳號」看到進度
+    const note = $("#consult-member");
+    note.hidden = !url;
+    note.innerHTML = me.user
+      ? `已用 LINE 登入，送出後可以在<a href="#/account">我的帳號</a>隨時查看處理進度。`
+      : me.lineLogin ? `想隨時查看處理進度？<a href="/api/auth/line/start?next=${encodeURIComponent("#/consult")}">先用 LINE 登入</a>再填表單。` : "";
+    note.hidden = !note.innerHTML;
+    if (url && me.member) { const o = new URL(url); o.searchParams.set("member", me.member); $("#consult-open").href = o.toString(); }
+    let want = "";
+    if (url) {
       const u = new URL(url);
       u.pathname = u.pathname.replace("/r/", "/embed/");
       ["alignLeft", "transparentBackground", "dynamicHeight"].forEach((k) => u.searchParams.set(k, "1"));
-      frame.src = u.toString();
+      if (me.member) u.searchParams.set("member", me.member);
+      want = u.toString();
+    }
+    if (want && frame.src !== want) {
+      frame.src = want;
       if (!tallyLoaded) { tallyLoaded = true; const sc = document.createElement("script"); sc.src = "https://tally.so/widgets/embed.js"; sc.async = true; document.head.appendChild(sc); }
     }
   }
@@ -817,6 +852,8 @@
   }
 
   window.addEventListener("hashchange", route);
+  // 回到這個分頁時更新進度
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && currentRoute === "account" && me.user) renderAccount(); });
   load().then(() => {
     if (loginFlag === "ok" && me.user) flash(`歡迎，${me.user.name || ""}！收藏會存到你的帳號`);
     else if (loginFlag === "cancel") flash("已取消 LINE 登入");

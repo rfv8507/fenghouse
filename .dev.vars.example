@@ -7,3 +7,6 @@ LINE_CHANNEL_ACCESS_TOKEN=
 # 客人用 LINE 登入（LINE Login 頻道，跟小幫手不同頻道）
 LINE_LOGIN_CHANNEL_ID=
 LINE_LOGIN_CHANNEL_SECRET=
+
+# Tally 表單 Webhook 的 Signing secret（找房需求進度）
+TALLY_SIGNING_SECRET=

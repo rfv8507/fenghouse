@@ -75,6 +75,7 @@
     $("#login").hidden = true; $("#app").hidden = false;
     renderCheck(data.lastCheck);
     api("line").then(renderLine).catch(() => {});
+    api("inquiries").then(renderInq).catch(() => {});
     fillDatalists();
     render();
   }
@@ -182,6 +183,41 @@
   $("#line-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("#line-webhook").textContent); toast("已複製"); } catch { toast("無法複製，請手動選取", true); }
   });
+  // ---- 找房需求進度 ----
+  let inq = { steps: [], inquiries: [] };
+  const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  function renderInq(data) {
+    inq = data;
+    $("#inq-box").hidden = false;
+    $("#inq-webhook").textContent = data.webhookUrl;
+    const open = data.inquiries.filter((q) => !["已成交", "已結案"].includes(q.status)).length;
+    $("#inq-status").innerHTML = !data.configured
+      ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 TALLY_SIGNING_SECRET，並在 Tally 設定 Webhook`
+      : `共 ${data.inquiries.length} 筆，處理中 ${open} 筆`;
+    $("#inq-list").innerHTML = data.inquiries.length ? data.inquiries.map((q) => `
+      <details class="inq-row" data-inq="${esc(q.id)}">
+        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}</span>${q.member ? `<span class="tag">會員</span>` : ""}<span class="inq-st">${esc(q.status)}</span></summary>
+        <dl class="inq-ans">${q.answers.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        <div class="inq-edit">
+          <label>進度<select data-inq-status>${data.steps.map((s) => `<option ${s === q.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
+          <label class="grow">給客人的話（會員在網站上看得到）<input data-inq-msg value="${esc(q.message)}" maxlength="300" placeholder="例如：已幫你挑好 3 間，週六下午可以看房"></label>
+          <button type="button" class="btn small primary" data-inq-save>儲存</button>
+        </div>
+      </details>`).join("") : `<p class="hint">還沒有收到需求表單。</p>`;
+  }
+  $("#inq-list").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-inq-save]");
+    if (!b) return;
+    const row = b.closest("[data-inq]");
+    b.disabled = true;
+    try {
+      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value }) });
+      renderInq(await api("inquiries"));
+      const again = $(`[data-inq="${CSS.escape(row.dataset.inq)}"]`); if (again) again.open = true;
+    } catch (err) { b.disabled = false; b.textContent = "儲存失敗，再按一次"; b.title = err.message; }
+  });
+  $("#inq-copy").addEventListener("click", () => navigator.clipboard?.writeText($("#inq-webhook").textContent));
+
   $("#line-reset").addEventListener("click", async () => {
     if (!confirm("確定要解除所有 LINE 帳號的綁定？解除後要重新輸入綁定碼才能用。")) return;
     try { await api("line/admins", { method: "DELETE" }); renderLine(await api("line")); toast("已解除綁定"); } catch (err) { toast(err.message, true); }

@@ -55,3 +55,9 @@ GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 - 只存 LINE 使用者識別碼、顯示名稱、大頭貼網址和收藏（D1 的 `users`、`favorites` 資料表）。客人可在「我的帳號」自行刪除帳號。
 - 需要在 Cloudflare 設定兩個祕密變數：`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`（LINE Developers 建立 LINE Login 頻道取得），Callback URL 填 `https://<網站網址>/api/auth/line/callback`。沒設定時登入按鈕會顯示「還在設定中」。
 - 重新整理網頁會回到最上面並清掉篩選條件；比較清單不保存。網頁檔案設定為不讓瀏覽器暫存（`public/_headers`）。
+
+## 找房需求進度（Tally 表單）
+
+- 客人送出 Tally 表單時，Tally 會通知網站 `/api/tally/webhook`，需求會出現在後台「找房需求」，LINE 小幫手也會通知你。
+- 後台可以改進度（已收到 → 整理中 → 已傳物件 → 約看房 → 已成交／已結案）和「給客人的話」。用 LINE 登入後填表單的客人，在「我的帳號」看得到進度。
+- 設定：Tally 表單加隱藏欄位 `member`；Integrations → Webhooks 填網址並設定 Signing secret；Cloudflare 新增祕密變數 `TALLY_SIGNING_SECRET`（同一組 Signing secret）。

@@ -72,6 +72,20 @@
         </details>
       </section>
 
+      <section class="inq-box" id="inq-box" hidden>
+        <div class="line-head">
+          <h2>找房需求</h2>
+          <p id="inq-status" class="line-status"></p>
+        </div>
+        <div id="inq-list"></div>
+        <details class="line-setup">
+          <summary>設定資料</summary>
+          <p>Webhook 網址（貼到 Tally 表單的 Integrations → Webhooks）：</p>
+          <p class="url-row"><code id="inq-webhook"></code><button type="button" class="btn small" id="inq-copy">複製</button></p>
+          <p>Tally 表單還要加一個隱藏欄位（Hidden fields），名稱填 <code>member</code>，會員送出的需求才會連到他的帳號。</p>
+        </details>
+      </section>
+
       <div class="toolbar">
         <div class="tabs" role="tablist" id="tabs"></div>
         <div class="tool-right">

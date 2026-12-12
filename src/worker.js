@@ -2,6 +2,7 @@
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
 import { publicTitle, autoLocation, hasRoad } from "./parse.js";
 import { accountRoutes } from "./auth.js";
+import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
@@ -36,6 +37,7 @@ export default {
       if (p === "/api/hit" && request.method === "POST") return await hit(request, env);
       if (p.startsWith("/photos/") && request.method === "GET") return await getPhoto(env, p.slice(8));
       if (p === "/api/line/webhook" && request.method === "POST") return await lineWebhook(request, env, ctx, core);
+      if (p === "/api/tally/webhook" && request.method === "POST") return await tallyWebhook(request, env, ctx);
       if (p === "/api/admin/login" && request.method === "POST") return await login(request, env);
       if (p === "/api/admin/logout" && request.method === "POST") return await logout();
       if (p.startsWith("/api/auth/") || p === "/api/me" || p === "/api/me/delete" || p.startsWith("/api/favorites")) {
@@ -324,6 +326,7 @@ async function admin(request, env, path) {
     return json({ ok: true });
   }
   if (path === "stats" && method === "GET") return stats(env);
+  if (path.startsWith("inquiries")) { const r = await adminInquiries(request, env, path); if (r) return r; }
 
   return json({ error: "找不到這個功能" }, 404);
 }
