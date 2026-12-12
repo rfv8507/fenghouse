@@ -23,6 +23,7 @@ const ADDRESS_LINE = /地址|\d+\s*(?:巷|弄|號(?![樓棟館]))/;
 function publicView(l) {
   const out = Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]]));
   out.title = publicTitle(l);
+  if (Number(l.floor) > 0 && Number(l.totalFloors) > 0 && Number(l.floor) > Number(l.totalFloors)) out.rooftop = true;
   if (!out.location || hasRoad(out.location)) out.location = autoLocation(l);
   if (out.description) out.description = out.description.split("\n").filter((x) => !ADDRESS_LINE.test(x)).join("\n");
   return out;
