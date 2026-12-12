@@ -699,12 +699,15 @@ def more_photos(win, args, out, debug_dir):
     """照清單（--more-photos 檔案）回頭補抓指定記事的照片：前面已經存過的跳過，往後再存 --max-photos 張。
     記事本後來有新增記事的話，編號會往後移，所以每則都先比對文字確認是同一則。"""
     global LOG
-    LOG = debug_dir / "more-photos.log"
+    # 不同清單各自記進度（例如 all-photos-1.json → _debug/all-photos-1.log、all-photos-1-state.json）
+    stem = Path(args.more_photos).stem
+    LOG = debug_dir / f"{stem}.log"
+    done_key = args.done_key or ("morePhotos" if stem == "more-photos" else stem)
     log(f"===== {time.strftime('%Y-%m-%d %H:%M')} 開始補抓 =====")
     targets = json.loads(Path(args.more_photos).read_text(encoding="utf-8"))
     targets = sorted(f"{int(x):04d}" for x in targets)
     # 進度：記事本新增記事造成的編號位移、找不到的記事。下次接著用，找不到的排到最後再試
-    state_file = debug_dir / "more-photos-state.json"
+    state_file = debug_dir / f"{stem}-state.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     shift = int(state.get("shift", 0))
     notfound = set(state.get("notfound", []))
@@ -720,7 +723,7 @@ def more_photos(win, args, out, debug_dir):
         mf = folder / "meta.json"
         if mf.exists():
             m = json.loads(mf.read_text(encoding="utf-8"))
-            m.pop("morePhotos", None)
+            m.pop(done_key, None)
             m["photos"] = int(keep_n)
             mf.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
         log(f"  {name} 之前補的照片可能抓錯，刪掉重抓")
@@ -744,8 +747,8 @@ def more_photos(win, args, out, debug_dir):
             continue
         meta_file = folder / "meta.json"
         meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
-        if meta.get("morePhotos"):
-            continue  # 補抓過了
+        if done_key in meta:
+            continue  # 這份清單已經補抓過了
         if name in gone:
             log(f"– {name}  每日檢查發現這則已經從記事本刪掉，略過")
             continue
@@ -888,7 +891,7 @@ def more_photos(win, args, out, debug_dir):
                 except Exception:
                     pass
             continue
-        meta["morePhotos"] = got
+        meta[done_key] = got
         meta["photos"] = have + got
         meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         ok += 1
@@ -958,6 +961,7 @@ def main():
     ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
     ap.add_argument("--more-photos", default="", help="照這個清單（json）回頭補抓指定記事的照片")
+    ap.add_argument("--done-key", default="", help="--more-photos 記在 meta.json 的完成標記，預設用清單檔名（more-photos.json 是 morePhotos）")
     ap.add_argument("--new-notes", action="store_true", help="從最上面抓之前沒抓過的新記事，存成接在後面的編號")
     ap.add_argument("--scan", type=int, default=200, help="--new-notes 最多往下看幾則")
     ap.add_argument("--until", default="115/8",

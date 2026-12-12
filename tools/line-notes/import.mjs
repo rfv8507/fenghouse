@@ -2,6 +2,7 @@
 //
 //   node tools/line-notes/import.mjs                 只產生預覽 export/preview.html，不會上傳
 //   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
+//   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
 //
 // 選項：
@@ -9,7 +10,7 @@
 //   --site <網址>       預設 https://fenghouse.fengzhaofang.workers.dev
 //   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
 //                       （記事裡有「自租下／自住下／禁上各大平台／不合作」就照寫的；有「已出租、已租出」算自租下）
-//   --max-photos <數量> 每間最多上傳幾張照片，預設 3
+//   --max-photos <數量> 每間最多上傳幾張照片，預設 10
 //   --limit <數量>      這次最多匯入幾間（先小量試跑用）
 //
 // 可以重複執行：已匯入的記事會記在 import-state.json，不會重複新增；照片上傳到一半中斷，下次會接著傳。
@@ -31,7 +32,8 @@ const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args
 const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
 const SITE = opt("--site", "https://fenghouse.fengzhaofang.workers.dev").replace(/\/$/, "");
 const STATUS = opt("--status", "上架");
-const MAX_PHOTOS = Number(opt("--max-photos", 3));
+const MAX_PHOTOS = Number(opt("--max-photos", 10));
+const SYNC_PHOTOS = args.includes("--sync-photos");
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const FIX_PLACE = args.includes("--fix-place");
@@ -63,7 +65,8 @@ function loadNotes() {
     let files = fs.existsSync(photoDir) ? fs.readdirSync(photoDir).filter((f) => /\.(jpe?g|png|webp)$/i.test(f)).sort() : [];
     if (PICK && PICK[name]) {
       const pick = PICK[name].map((f) => f.replace(/\.[^.]+$/, "").toLowerCase());
-      files = files.filter((f) => pick.includes(f.replace(/\.[^.]+$/, "").toLowerCase()));
+      const stem = (f) => f.replace(/\.[^.]+$/, "").toLowerCase();
+      files = files.filter((f) => pick.includes(stem(f))).sort((a, b) => pick.indexOf(stem(a)) - pick.indexOf(stem(b)));   // 照挑選的順序（第一張當封面）
     }
     const photos = files.map((f) => path.join(photoDir, f));
     const key = crypto.createHash("sha1").update(text.replace(/\s+/g, "")).digest("hex").slice(0, 16);
@@ -228,14 +231,17 @@ async function upload(items, state) {
       created++;
       console.log(`✓ ${st.id}  ${it.data.title}`);
     }
+    // 已經上傳過照片的物件不在這裡加照片（要換照片請用 --sync-photos，才不會重複）
+    if (st.photosSaved) continue;
     const want = it.note.photos.slice(0, MAX_PHOTOS);
-    if (st.photos.length >= want.length && st.photosSaved) continue;
+    st.files ||= {};
     for (const file of want.slice(st.photos.length)) {
       const buf = fs.readFileSync(file);
       if (buf.length > 5 * 1024 * 1024) { console.log(`  ⚠ ${path.basename(file)} 超過 5 MB，略過`); st.photos.push(null); continue; }
       try {
         const res = await api(cookie, "POST", "photos", buf, MIME[path.extname(file).toLowerCase()] || "image/jpeg");
         st.photos.push(res.url);
+        st.files[path.basename(file)] = res.url;
         photos++;
         saveState();
       } catch (err) {
@@ -252,11 +258,52 @@ async function upload(items, state) {
       const urls = [...new Set([...(current.photos || []), ...st.photos.filter(Boolean)])];
       await api(cookie, "PUT", `listings/${st.id}`, { ...current, photos: urls, status: current.status });
       st.photosSaved = true;
+      st.synced = want.map((f) => path.basename(f)).join(",");
       saveState();
       console.log(`  📷 ${st.id} ${urls.length} 張照片`);
     }
   }
   report(created, photos);
+}
+
+// 已上傳的物件：照片換成 photo-pick.json 挑好的那幾張（照挑選順序，最多 --max-photos 張）。
+// 網站會自動刪掉不再使用的舊照片。每間換好會記在 import-state.json，中斷了再跑一次會接著做。
+async function syncPhotos(items, state) {
+  const cookie = await login();
+  const saveState = () => fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
+  const all = (await api(cookie, "GET", "listings")).listings;
+  const byId = new Map(all.map((l) => [l.id, l]));
+  const done = new Set();
+  let changed = 0, uploaded = 0, skipped = 0;
+  for (const it of items) {
+    const st = state.notes[it.note.key];
+    if (!st?.id || done.has(st.id) || !PICK || !PICK[it.note.folder]?.length) continue;
+    done.add(st.id);
+    const want = it.note.photos.slice(0, MAX_PHOTOS);
+    const sig = want.map((f) => path.basename(f)).join(",");
+    if (st.synced === sig) { skipped++; continue; }
+    const cur = byId.get(st.id);
+    if (!cur) continue;
+    st.files ||= {};
+    const todo = want.filter((f) => !st.files[path.basename(f)]);
+    for (let i = 0; i < todo.length; i += 4) {   // 一次傳 4 張
+      await Promise.all(todo.slice(i, i + 4).map(async (file) => {
+        const buf = fs.readFileSync(file);
+        if (buf.length > 5 * 1024 * 1024) { console.log(`  ⚠ ${it.note.folder}/${path.basename(file)} 超過 5 MB，略過`); return; }
+        const res = await api(cookie, "POST", "photos", buf, MIME[path.extname(file).toLowerCase()] || "image/jpeg");
+        st.files[path.basename(file)] = res.url;
+        uploaded++;
+      }));
+      saveState();
+    }
+    const urls = want.map((f) => st.files[path.basename(f)]).filter(Boolean);
+    await api(cookie, "PUT", `listings/${st.id}`, { ...cur, photos: urls, status: cur.status });
+    st.photos = urls; st.photosSaved = true; st.synced = sig;
+    saveState();
+    changed++;
+    console.log(`📷 ${st.id}  ${it.data.title}：${urls.length} 張`);
+  }
+  console.log(`\n換好 ${changed} 間（上傳 ${uploaded} 張），${skipped} 間之前已經換過。到網站看看：${SITE}\n`);
 }
 
 // 已上傳的物件：把標題、社區名稱和「位置」改成新規則（不新增、不動地址、照片和狀態）。
@@ -308,5 +355,6 @@ const ready = items.filter((x) => !x.skip);
 console.log(`讀到 ${notes.length} 則記事，可匯入 ${ready.length} 間，${ready.filter((x) => x.problems.length).length} 間缺資料。`);
 console.log(`預覽：${path.join(DIR, "preview.html")}`);
 if (FIX_PLACE) await fixPlace(items, state);
+else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");

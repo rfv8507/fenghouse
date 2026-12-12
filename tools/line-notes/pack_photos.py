@@ -14,6 +14,7 @@ EXPORT = HERE / "export"
 OUT = EXPORT / "photo-thumbs.zip"
 # 只打包清單裡的記事：py pack_photos.py more-photos.json
 ONLY = None
+SIZE = int(sys.argv[2]) if len(sys.argv) > 2 else 360   # 縮圖邊長；照片很多時用小一點
 if len(sys.argv) > 1:
     ONLY = {f"{int(x):04d}" for x in json.loads((EXPORT / sys.argv[1]).read_text(encoding="utf-8"))}
     OUT = EXPORT / ("photo-thumbs-more.zip" if sys.argv[1] == "more-photos.json" else f"photo-thumbs-{Path(sys.argv[1]).stem}.zip")
@@ -32,7 +33,7 @@ with zipfile.ZipFile(OUT, "w", zipfile.ZIP_STORED) as z:
                 continue
             try:
                 im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
-                im.thumbnail((360, 360))
+                im.thumbnail((SIZE, SIZE))
                 buf = io.BytesIO()
                 im.save(buf, "JPEG", quality=70)
                 z.writestr(f"{d.name}/{f.stem}.jpg", buf.getvalue())
