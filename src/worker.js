@@ -14,7 +14,7 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 // 對外公開的欄位（其他欄位如房東電話、內部備註不會出現在網站上）
 const PUBLIC_FIELDS = [
-  "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors",
+  "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors", "floorText",
   "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "equipment", "includes",
   "status", "listedAt", "photos", "location", "description",
 ];
@@ -91,7 +91,6 @@ export function problemsOf(l) {
   if (!l.photos || l.photos.length === 0) out.push("沒有照片");
   if (!STATUSES.includes(l.status)) out.push(`狀態「${l.status || "空白"}」不在清單中`);
   if (l.mgmtFee && !(Number(l.mgmtFee) >= 0)) out.push("管理費不是數字");
-  if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
   if (l.parking && !PARKING_TYPES.includes(l.parking)) out.push(`車位類型「${l.parking}」不在清單中`);
   if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
   return out;
@@ -106,7 +105,9 @@ function clean(input) {
     title: s(input.title), city: s(input.city) || "台中市", district: s(input.district), mrt: s(input.mrt),
     address: s(input.address), location: s(input.location) || autoLocation(input), community: s(input.community), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
     sizePing: n(input.sizePing), floor: n(input.floor), totalFloors: n(input.totalFloors), building: s(input.building),
-    rooftop: !!input.rooftop, gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
+    floorText: s(input.floorText).slice(0, 20),
+    // 樓層比總樓層高＝頂樓加蓋
+    rooftop: !!input.rooftop || (Number(input.floor) > 0 && Number(input.totalFloors) > 0 && Number(input.floor) > Number(input.totalFloors)), gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
     parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
     parkingFee: PARKING_TYPES.includes(s(input.parking)) ? n(input.parkingFee) : "",
     features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),

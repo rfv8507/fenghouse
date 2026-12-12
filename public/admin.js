@@ -341,7 +341,7 @@
   function collect() {
     const fd = new FormData(f);
     const out = {};
-    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
       out[k] = (fd.get(k) ?? "").toString().trim();
     out.rooftop = f.elements.namedItem("rooftop").checked;
     for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);
@@ -358,7 +358,6 @@
     if (!l.district) out.push("缺少行政區");
     if (!l.layout && !l.type) out.push("缺少格局或類型");
     if (!l.photos || !l.photos.length) out.push("沒有照片");
-    if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
     if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
     return out;
   }

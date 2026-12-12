@@ -354,7 +354,14 @@
     const items = ok.concat(park, ask);
     return items.length ? `<ul class="conds">${items.join("")}</ul>` : "";
   }
-  const specLine = (l) => [place(l), l.layout, l.sizePing ? `約 ${l.sizePing} 坪` : "", l.floor ? `${l.floor}／${l.totalFloors || "?"} 樓` : ""]
+  // 樓層：有 floorText（多樓層、夾層、整棟）就顯示它，數字開頭的後面加「樓」
+  const floorLabel = (l) => {
+    const t = String(l.floorText || "").trim();
+    if (t) return /^[B\d]/i.test(t) && !/樓$/.test(t) ? `${t} 樓` : t;
+    return l.floor ? `${l.floor} 樓` : "";
+  };
+  const floorFull = (l) => { const f = floorLabel(l); return f ? `${f}${l.totalFloors ? `／共 ${l.totalFloors} 樓` : ""}${l.rooftop ? "（頂樓加蓋）" : ""}` : ""; };
+  const specLine = (l) => [place(l), l.layout, l.sizePing ? `約 ${l.sizePing} 坪` : "", floorLabel(l) ? `${floorLabel(l).replace(/ 樓$/, "")}／${l.totalFloors || "?"} 樓` : ""]
     .filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join("");
   function priceBlock(l) {
     const parts = [`租金 ${money(l.rent)} 元`];
@@ -638,7 +645,7 @@
           <dl class="facts">
             ${fact("格局", l.layout)}
             ${fact("坪數", l.sizePing ? `約 ${l.sizePing} 坪` : "")}
-            ${fact("樓層", l.floor ? `${l.floor} 樓${l.totalFloors ? `／共 ${l.totalFloors} 樓` : ""}` : "")}
+            ${fact("樓層", floorFull(l))}
             ${fact("類型", l.type)}
             ${fact("型態", l.building)}
             ${fact("車位", hasParking(l) ? `${parkingName(l)}，${parkingExtra(l) ? `可另租，每月 ${money(parkingFeeOf(l))} 元，不租也可以` : "費用含在租金內"}` : "")}
@@ -758,7 +765,7 @@
       ["捷運站", (l) => l.mrt || "—"],
       ["格局", (l) => l.layout || "—"],
       ["坪數", (l) => (l.sizePing ? `約 ${l.sizePing} 坪` : "—")],
-      ["樓層", (l) => (l.floor ? `${l.floor}／${l.totalFloors || "?"} 樓` : "—")],
+      ["樓層", (l) => floorFull(l) || "—"],
       ["型態", (l) => l.building || "—"],
       ["寵物", (l) => ((l.features || []).some((f) => f.startsWith("可養")) ? `✓ ${(l.features || []).filter((f) => f.startsWith("可養")).join("、")}` : "× 不可")],
       ["車位", (l) => (!hasParking(l) ? "—" : `✓ ${parkingName(l)}`)],

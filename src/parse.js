@@ -93,7 +93,8 @@ function parseParking(line, out, warn) {
 
 function parseFloor(s, out) {
   let m = s.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)\s*(?:F|樓)?/);
-  if (m && Number(m[1]) <= Number(m[2]) + 1) { out.floor = Number(m[1]); out.totalFloors = Number(m[2]); return true; }
+  // 樓層比總樓層高＝頂樓加蓋
+  if (m) { out.floor = Number(m[1]); out.totalFloors = Number(m[2]); if (out.floor > out.totalFloors) out.rooftop = true; return true; }
   m = s.match(/(?:總樓層|共)\s*(\d+)\s*(?:F|樓|層)/);
   if (m) out.totalFloors = Number(m[1]);
   m = s.match(/(?:^|[^\d/])(\d{1,2})\s*(?:F|樓)(?!\s*\/)/);
@@ -314,8 +315,7 @@ export function parseListingText(raw, opts = {}) {
     const v = e.totalFloors;
     const range = v.match(/(\d+)\s*[~～-]\s*(\d+)\s*\/\s*(\d+)/);
     const ab = v.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)/);
-    if (range) { out.floor = Number(range[1]); out.totalFloors = Number(range[3]); }
-    else if (ab && Number(ab[1]) > Number(ab[2]) + 1) { out.floor = Number(ab[1]); delete out.totalFloors; warn.push(`總樓層寫「${v}」，看不出總共幾樓，只填了所在樓層 ${ab[1]} 樓`); }
+    if (range) { out.floor = Number(range[1]); out.totalFloors = Number(range[3]); out.floorText = `${range[1]}~${range[2]}`; }
     else if (ab) parseFloor(v, out);
     else out.totalFloors = Number(v.match(/\d+/)?.[0]) || "";
   }
@@ -324,7 +324,7 @@ export function parseListingText(raw, opts = {}) {
     const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
     if (f) out.floor = Number(f[1]);
   }
-  if (out.floor && out.totalFloors && out.floor > out.totalFloors && /頂加|頂樓加蓋/.test(all)) delete out.totalFloors;
+  if (out.floor && out.totalFloors && out.floor > out.totalFloors) out.rooftop = true;
   if (e.rent) {
     // 「1A:11800、1B:12500」→ 取最低價，各間價格寫進介紹
     const units = [...e.rent.matchAll(/([A-Za-z\d]{1,4})\s*:\s*(\d[\d,]*)/g)].map((x) => [x[1], money(x[2])]).filter(([, n]) => n >= 1000);
@@ -418,7 +418,6 @@ export function parseListingText(raw, opts = {}) {
   if (pending.size) out.pending = [...pending];
   if (equipment.size) out.equipment = [...equipment];
   if (includes.size) out.includes = [...includes];
-  if (out.floor && out.totalFloors && out.floor > out.totalFloors) warn.push(`樓層 ${out.floor} 比總樓層 ${out.totalFloors} 還高，請確認`);
 
   // 標題含路名（例如【西屯區環中路】）就不用，改用社區名稱、地標或交通
   if (out.title && hasRoad(out.title)) delete out.title;
