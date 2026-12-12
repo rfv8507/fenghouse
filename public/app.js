@@ -49,6 +49,8 @@
     : "");
   const lineAddBtn = () => (cfg.lineContactUrl ? `<a class="btn-line-add" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">加官方 LINE 好友</a>` : "");
   function renderContact() {
+    const sn = $("[data-service-note]");
+    if (sn) { sn.textContent = cfg.serviceNote || ""; sn.hidden = !cfg.serviceNote; }
     $("[data-contact-list]").innerHTML = contactItems();
     $("[data-contact-qr]").innerHTML = qrBlock();
     const direct = contactItems({ withForm: false });
@@ -655,6 +657,7 @@
           ${list("設備", l.equipment)}
           ${list("租金包含", l.includes)}
           <section class="d-sec"><h2>位置</h2><p>${esc([place(l), l.location].filter(Boolean).join("，"))}</p><p class="d-note">詳細地址會在約看房時告訴你。</p></section>
+          ${cfg.serviceNote ? `<section class="d-sec service-note"><p>${esc(cfg.serviceNote)}</p></section>` : ""}
         </article>
         <aside class="fee-card">
           ${priceBlock(l)}

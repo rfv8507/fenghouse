@@ -442,3 +442,8 @@ body.has-tray main { padding-bottom: 120px; }
 #nav-account { align-items: center; gap: 6px; }
 .nav-label { font-size: inherit; }
 @media (max-width: 680px) { .nav-label { display: none; } }
+/* 服務說明（物件頁最下方、頁尾） */
+.service-note p, .service-note-text { white-space: pre-line; color: var(--stone); font-size: 15px; line-height: 1.9; margin: 0; }
+.service-note { border-bottom: 0; }
+.footer-inner .service-note-text { margin-top: 14px; }
+.service-note-text { font-size: 14px; }
