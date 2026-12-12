@@ -5,7 +5,7 @@
 //
 // 選項：
 //   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
-//   --site <網址>       預設 https://fenghouse.diao2437.workers.dev
+//   --site <網址>       預設 https://fenghouse.fengzhaofang.workers.dev
 //   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
 //                       （記事裡有「自租下／自住下／禁上各大平台」就照寫的；有「已出租、已租出」算自租下）
 //   --max-photos <數量> 每間最多上傳幾張照片，預設 3
@@ -27,7 +27,7 @@ const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
-const SITE = opt("--site", "https://fenghouse.diao2437.workers.dev").replace(/\/$/, "");
+const SITE = opt("--site", "https://fenghouse.fengzhaofang.workers.dev").replace(/\/$/, "");
 const STATUS = opt("--status", "上架");
 const MAX_PHOTOS = Number(opt("--max-photos", 3));
 const LIMIT = Number(opt("--limit", Infinity));
