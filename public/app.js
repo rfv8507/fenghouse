@@ -657,7 +657,6 @@
           ${list("設備", l.equipment)}
           ${list("租金包含", l.includes)}
           <section class="d-sec"><h2>位置</h2><p>${esc([place(l), l.location].filter(Boolean).join("，"))}</p><p class="d-note">詳細地址會在約看房時告訴你。</p></section>
-          ${cfg.serviceNote ? `<section class="d-sec service-note"><p>${esc(cfg.serviceNote)}</p></section>` : ""}
         </article>
         <aside class="fee-card">
           ${priceBlock(l)}
