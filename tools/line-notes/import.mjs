@@ -86,6 +86,7 @@ function build(note) {
   const data = {
     ...fields,
     title: titleOf(fields, note.text, place),
+    description: cleanDescription(fields.description),
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
     features: fields.features || [], pending: fields.pending || [], equipment: fields.equipment || [], includes: fields.includes || [],
@@ -100,6 +101,13 @@ function build(note) {
   if (!data.layout && !data.type) problems.push("沒有格局");
   const st = OVERRIDES[note.folder] ? { status: OVERRIDES[note.folder], statusWhy: "每日檢查：記事本上的狀態改了" } : statusOf(fields, note.text);
   return { data, warnings, problems, ...st };
+}
+
+// 介紹（description）會公開在網站上：帶看方式、聯絡人、電話、鑰匙／密碼、屋主房東、開發、東服、底價這類內部資訊一律拿掉
+// （截圖辨識的記事常把「帶看方式:」等欄位漏判，整行跑進介紹裡）
+const PRIVATE_LINE = /帶看|看屋方式|鑰匙|密碼|門禁|磁扣|感應扣|屋主|房東|代管|聯絡|電話|手機|有\s*[|lI1]?\s*ine|\bline\b|有[賴鱉瀨]|先生|小姐|太太|女士|開發\s*[:：]|東服|紅包|底價|同業|同行|0\d{1,2}[-\s)]?\d{3,4}[-\s]?\d{3,4}|09\d{2}[-\s]?\d{3}[-\s]?\d{3}|\d{9,11}/i;
+function cleanDescription(desc) {
+  return String(desc || "").split("\n").filter((l) => !PRIVATE_LINE.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // 標題：記事裡明寫「標題：」而且不是地址就照用；其他用社區名稱／最近地標／優點（place.mjs）
@@ -307,7 +315,7 @@ async function syncPhotos(items, state) {
   console.log(`\n換好 ${changed} 間（上傳 ${uploaded} 張），${skipped} 間之前已經換過。到網站看看：${SITE}\n`);
 }
 
-// 已上傳的物件：把標題、社區名稱、「位置」和樓層（多層、頂加）改成新規則（不新增、不動地址、照片和狀態）。
+// 已上傳的物件：把標題、社區名稱、「位置」和樓層（多層、頂加）改成新規則，介紹裡的帶看方式、電話等內部資訊拿掉（不新增、不動地址、照片和狀態）。
 // 後台被人手動改過的標題（和當初匯入的不一樣，也不像地址）不會蓋掉，只列出來。
 async function fixPlace(items, state) {
   const cookie = await login();
@@ -323,13 +331,14 @@ async function fixPlace(items, state) {
     const cur = byId.get(st.id);
     if (!cur) { missing++; continue; }
     const old = legacyOf(it.note);
-    const next = { ...cur, community: it.data.community, location: it.data.location, ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
+    const next = { ...cur, community: it.data.community, location: it.data.location, description: cleanDescription(cur.description), ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
     const t = cur.title || "";
     if (t !== it.data.title) {
       if (t === old.title || ADDRESSY.test(t) || !t) next.title = it.data.title;
       else keptList.push(`${st.id} 標題「${t}」（後台改過，沒動；建議改成「${it.data.title}」）`);
     }
-    if (["title", "community", "location", "floor", "totalFloors", "floorText", "rooftop"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
+    if (next.description !== (cur.description || "")) console.log(`  🔒 ${st.id} 介紹拿掉內部資訊：${(cur.description || "").split("\n").filter((l) => PRIVATE_LINE.test(l)).length} 行`);
+    if (["title", "community", "location", "floor", "totalFloors", "floorText", "rooftop", "description"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
     await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
     changed++;
     const floorTxt = next.floorText || next.floor ? `　｜　樓層：${next.floorText || next.floor}／${next.totalFloors || "?"}${next.rooftop ? "（頂加）" : ""}` : "";
