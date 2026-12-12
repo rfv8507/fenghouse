@@ -898,6 +898,56 @@ def more_photos(win, args, out, debug_dir):
     return 0
 
 
+def new_notes(win, args, out, debug_dir):
+    """--new-notes：從記事本最上面往下，抓之前沒抓過的新記事（全文和照片），存成接在後面的編號（例如 1169、1170…）。
+    連續碰到 3 則之前抓過的記事就停。抓完由 Claude 核對文字、挑照片，再用 5-upload.bat 上傳。"""
+    global LOG
+    LOG = debug_dir / "new-notes.log"
+    log(f"===== {time.strftime('%Y-%m-%d %H:%M')} 開始抓新記事 =====")
+    idx_info = folder_index(out)
+    nums = [int(k) for k in idx_info]
+    nxt = (max(nums) if nums else 0) + 1
+    known_run = 0
+    got = 0
+    idx = 0
+    while known_run < 3 and idx < args.scan:
+        text, _, item = head_text(win, idx)
+        if item is None:
+            break
+        who = which_folder(text, idx_info, idx) if text.strip() else None
+        if who:
+            known_run += 1
+            log(f"  第 {idx + 1} 則 = 之前抓過的 {who}")
+            idx += 1
+            continue
+        known_run = 0
+        folder = out / f"{nxt:04d}"
+        res = capture_note(win, idx, folder, args, debug_dir)
+        if res is None:
+            log(f"✗ 第 {idx + 1} 則抓不到，略過")
+            idx += 1
+            continue
+        body, meta = res
+        meta["newNote"] = time.strftime("%Y-%m-%d")
+        meta["linePos"] = idx + 1
+        (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        head = saved_head(folder, 12)
+        idx_info[folder.name] = (addr_key(addr_line(head)), note_date(head), head)
+        first = next((x for x in body.splitlines() if "地址" in x), body.splitlines()[0] if body else "")
+        log(f"✓ 第 {idx + 1} 則 → {folder.name}  照片 {meta.get('photos', 0)} 張  {first[:40]}")
+        got += 1
+        nxt += 1
+        idx += 1
+    # 這次抓到的資料夾清單（打包照片、核對用），之前抓過、還沒核對的也留著
+    lst_file = out / "new-notes.json"
+    done = json.loads(lst_file.read_text(encoding="utf-8")) if lst_file.exists() else []
+    done += [f.name for f in sorted(out.iterdir()) if f.is_dir() and f.name.isdigit() and (f / "meta.json").exists()
+             and json.loads((f / "meta.json").read_text(encoding="utf-8")).get("newNote") and f.name not in done]
+    lst_file.write_text(json.dumps(done), encoding="utf-8")
+    log(f"\n抓完：新記事 {got} 則。接著會打包照片，好了跟 Claude 說一聲。")
+    return 0
+
+
 # ---------------------------------------------------------------- 主程式
 def main():
     ap = argparse.ArgumentParser(description="抓 LINE 電腦版記事本的房源")
@@ -908,6 +958,8 @@ def main():
     ap.add_argument("--redo", action="store_true", help="已經抓過的也重抓")
     ap.add_argument("--out", default=str(HERE / "export"))
     ap.add_argument("--more-photos", default="", help="照這個清單（json）回頭補抓指定記事的照片")
+    ap.add_argument("--new-notes", action="store_true", help="從最上面抓之前沒抓過的新記事，存成接在後面的編號")
+    ap.add_argument("--scan", type=int, default=200, help="--new-notes 最多往下看幾則")
     ap.add_argument("--until", default="115/8",
                     help="抓到這個月份為止（民國年/月），比它更早的記事連續出現 2 則就停。設 0 代表全部抓")
     args = ap.parse_args()
@@ -929,9 +981,9 @@ def main():
     print("找到記事本視窗。5 秒後開始，期間請不要碰滑鼠鍵盤（要中止就把滑鼠移到左上角）…")
     time.sleep(5)
 
-    if args.more_photos:
+    if args.more_photos or args.new_notes:
         try:
-            return more_photos(win, args, out, debug_dir)
+            return (new_notes if args.new_notes else more_photos)(win, args, out, debug_dir)
         except Stop as e:
             log(f"\n✗ 停止：{e}")
             return 1

@@ -16,7 +16,7 @@ OUT = EXPORT / "photo-thumbs.zip"
 ONLY = None
 if len(sys.argv) > 1:
     ONLY = {f"{int(x):04d}" for x in json.loads((EXPORT / sys.argv[1]).read_text(encoding="utf-8"))}
-    OUT = EXPORT / "photo-thumbs-more.zip"
+    OUT = EXPORT / ("photo-thumbs-more.zip" if sys.argv[1] == "more-photos.json" else f"photo-thumbs-{Path(sys.argv[1]).stem}.zip")
 
 notes = photos = 0
 with zipfile.ZipFile(OUT, "w", zipfile.ZIP_STORED) as z:
