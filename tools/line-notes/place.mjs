@@ -141,3 +141,44 @@ export function placeOf(text, fields = {}) {
   const location = [community, landmark && `近${landmark}`].filter(Boolean).join("・");
   return { title, location, community, landmark, city, district };
 }
+
+// ---------- 樓層 ----------
+// 「總樓層」那一行常見寫法：5/12、1~4/4（整棟或多層）、2、3、5/5（房間分在幾層）、1/2、2/2、B1-4/4、3、4、5、6/5（6樓頂加）
+// 回傳 floor（最低的那層，給篩選用）、totalFloors、floorText（多層時的文字，例如「1~4」「2、3、5」）、rooftop（頂樓加蓋）
+const fl = (s) => (/^B/i.test(s) ? s.toUpperCase() : /^M$/i.test(s) ? "夾層" : /^R/i.test(s) ? "頂樓" : String(Number(s)));
+const FLOOR_TOKEN = "(?:B?\\d+|M|RF?)";
+export function floorInfo(text, fields = {}) {
+  const t = String(text);
+  const raw = (t.match(/^\s*(?:總樓層|樓層)[^:：\n]*[:：]\s*([^\n]*)/m) || [])[1] || "";
+  const addr = (t.match(/^\s*地址[:：]\s*([^\n]*)/m) || [])[1] || "";
+  const rooftopWord = /頂加|頂樓加蓋|加蓋/.test(raw + addr);
+  if (/整棟/.test(raw)) { const tot = (raw.match(/\/\s*(\d+)/) || [])[1]; return { floorText: "整棟", ...(tot ? { totalFloors: Number(tot) } : {}) }; }
+  let line = raw.replace(/[（(].*$/, "").replace(/總樓層|樓層|樓|層|(?<=\d)F|^F/gi, "").replace(/(?<=\d)F/gi, "").replace(/\s+/g, "").replace(/[～〜]/g, "~").replace(/[－—–]/g, "-").replace(/[，,．.＋+及和]/g, "、");
+  let floors = [], range = null, total = "";
+  const pairs = [...line.matchAll(new RegExp(`(${FLOOR_TOKEN})\\/(\\d+)`, "gi"))];
+  if (pairs.length > 1) {            // 1/2、2/2、1/4~4/4
+    floors = pairs.map((m) => fl(m[1]));
+    total = pairs[pairs.length - 1][2];
+    if (/~|-|至/.test(line.replace(/\d+\/\d+/g, "#").replace(/B#/gi, "#"))) range = [floors[0], floors[floors.length - 1]];
+  } else {
+    const [left, right = ""] = line.split("/");
+    total = (right.match(/^\d+/) || [""])[0];
+    const r = left.match(new RegExp(`^(${FLOOR_TOKEN})(?:~|-|至)(${FLOOR_TOKEN})$`, "i"));
+    if (r) { range = [fl(r[1]), fl(r[2])]; floors = range; }
+    else floors = left.split("、").filter((x) => new RegExp(`^${FLOOR_TOKEN}$`, "i").test(x)).map(fl);
+    // 沒寫「/總樓層」：單一個數字分不出是樓層還是總樓層，不動；整棟透天寫 1~4 的，總樓層就是最高那層
+    if (!line.includes("/")) {
+      if (floors.length < 2) return {};
+      if (range && fields.building === "透天厝" && /^\d+$/.test(range[1])) total = range[1];
+    }
+  }
+  if (!floors.length) return {};
+  if (floors.length === 1 && !/^\d+$|^B/.test(floors[0])) return { floorText: floors[0], ...(total ? { totalFloors: Number(total) } : {}), ...(floors[0] === "頂樓" ? { rooftop: true } : {}) };
+  const nums = floors.map((x) => (/^B/.test(x) ? 0 : x === "夾層" ? 1 : x === "頂樓" ? Number(total || 0) + 1 : Number(x)));
+  const top = Math.max(...nums), low = Math.min(...nums);
+  const out = { floor: low || 1, totalFloors: total ? Number(total) : "" };
+  if (range) out.floorText = range[1] === "夾層" ? `${range[0]}樓＋夾層` : `${range[0]}~${range[1]}`;
+  else if (floors.length > 1) out.floorText = floors.join("、");
+  if (rooftopWord || (out.totalFloors && top > out.totalFloors)) out.rooftop = true;
+  return out;
+}

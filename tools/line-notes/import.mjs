@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
-const { placeOf } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
+const { placeOf, floorInfo } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
 const args = process.argv.slice(2);
@@ -87,6 +87,7 @@ function build(note) {
     ...fields,
     title: titleOf(fields, note.text, place),
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
+    ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
     features: fields.features || [], pending: fields.pending || [], equipment: fields.equipment || [], includes: fields.includes || [],
     note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
     photos: [],
@@ -306,7 +307,7 @@ async function syncPhotos(items, state) {
   console.log(`\n換好 ${changed} 間（上傳 ${uploaded} 張），${skipped} 間之前已經換過。到網站看看：${SITE}\n`);
 }
 
-// 已上傳的物件：把標題、社區名稱和「位置」改成新規則（不新增、不動地址、照片和狀態）。
+// 已上傳的物件：把標題、社區名稱、「位置」和樓層（多層、頂加）改成新規則（不新增、不動地址、照片和狀態）。
 // 後台被人手動改過的標題（和當初匯入的不一樣，也不像地址）不會蓋掉，只列出來。
 async function fixPlace(items, state) {
   const cookie = await login();
@@ -322,16 +323,17 @@ async function fixPlace(items, state) {
     const cur = byId.get(st.id);
     if (!cur) { missing++; continue; }
     const old = legacyOf(it.note);
-    const next = { ...cur, community: it.data.community, location: it.data.location };
+    const next = { ...cur, community: it.data.community, location: it.data.location, ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
     const t = cur.title || "";
     if (t !== it.data.title) {
       if (t === old.title || ADDRESSY.test(t) || !t) next.title = it.data.title;
       else keptList.push(`${st.id} 標題「${t}」（後台改過，沒動；建議改成「${it.data.title}」）`);
     }
-    if (["title", "community", "location"].every((k) => (next[k] || "") === (cur[k] || ""))) { same++; continue; }
+    if (["title", "community", "location", "floor", "totalFloors", "floorText", "rooftop"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
     await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
     changed++;
-    console.log(`✓ ${st.id}  ${next.title}　｜　位置：${next.district || ""}${next.location ? `，${next.location}` : ""}`);
+    const floorTxt = next.floorText || next.floor ? `　｜　樓層：${next.floorText || next.floor}／${next.totalFloors || "?"}${next.rooftop ? "（頂加）" : ""}` : "";
+    console.log(`✓ ${st.id}  ${next.title}　｜　位置：${next.district || ""}${next.location ? `，${next.location}` : ""}${floorTxt}`);
   }
   if (keptList.length) console.log(`\n後台手動改過、這次沒動的：\n  ${keptList.join("\n  ")}`);
   console.log(`\n改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到（可能已刪除）` : ""}。到網站看看：${SITE}\n`);
