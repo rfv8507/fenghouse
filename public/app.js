@@ -507,7 +507,7 @@
   const dateText = (s) => new Date(s).toLocaleDateString("zh-TW", { month: "numeric", day: "numeric" });
   function inquiriesBlock() {
     const list = me.inquiries || [];
-    if (!list.length) return cfg.consultFormUrl
+    if (!list.length) return cfg.consultFormUrl && me.progress
       ? `<section class="inq"><h2>找房需求進度</h2><p class="inq-empty">還沒有填過找房需求表單。<a href="#/consult">填寫需求</a>，送出後進度會顯示在這裡。</p></section>` : "";
     return `<section class="inq"><h2>找房需求進度</h2>${list.map((q) => {
       const closed = q.status === "已結案";
@@ -811,7 +811,7 @@
     // 會員：把會員代碼帶進表單的隱藏欄位，送出後就能在「我的帳號」看到進度
     const note = $("#consult-member");
     note.hidden = !url;
-    note.innerHTML = me.user
+    note.innerHTML = !me.progress ? "" : me.user
       ? `已用 LINE 登入，送出後可以在<a href="#/account">我的帳號</a>隨時查看處理進度。`
       : me.lineLogin ? `想隨時查看處理進度？<a href="/api/auth/line/start?next=${encodeURIComponent("#/consult")}">先用 LINE 登入</a>再填表單。` : "";
     note.hidden = !note.innerHTML;

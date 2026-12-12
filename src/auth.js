@@ -1,4 +1,4 @@
-import { memberRef, myInquiries } from "./inquiry.js";
+import { memberRef, myInquiries, tallyConfigured } from "./inquiry.js";
 // 豐找房 客人帳號：用 LINE 登入（LINE Login 頻道），收藏存在 D1
 // 需要祕密變數 LINE_LOGIN_CHANNEL_ID、LINE_LOGIN_CHANNEL_SECRET（跟 LINE 小幫手的 Messaging API 頻道是不同的頻道）
 // 只存：LINE 使用者識別碼、顯示名稱、大頭貼網址、收藏的物件編號。不存電話、Email。
@@ -126,6 +126,7 @@ export async function accountRoutes(request, env, p, isAdmin) {
       member: user ? await memberRef(env, user.id) : "",
       admin: await isAdmin(request, env),
       lineLogin: lineLoginConfigured(env),
+      progress: tallyConfigured(env),
     });
   }
 

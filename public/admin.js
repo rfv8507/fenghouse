@@ -188,7 +188,8 @@
   const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function renderInq(data) {
     inq = data;
-    $("#inq-box").hidden = false;
+    // 還沒設定 Tally 通知、也沒有任何需求時，不顯示這一區
+    $("#inq-box").hidden = !data.configured && !data.inquiries.length;
     $("#inq-webhook").textContent = data.webhookUrl;
     const open = data.inquiries.filter((q) => !["已成交", "已結案"].includes(q.status)).length;
     $("#inq-status").innerHTML = !data.configured
