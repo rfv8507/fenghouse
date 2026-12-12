@@ -228,6 +228,14 @@ main { padding-bottom: 64px; }
 td.c-ok { color: var(--ok-fg); }
 td.c-no { color: var(--no-fg); }
 
+/* ---- 回到頂端 ---- */
+.to-top { position: fixed; right: 24px; bottom: calc(24px + var(--bottom-bar, 0px)); z-index: 34; width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line); background: var(--white); color: var(--pine); display: grid; place-items: center; cursor: pointer; box-shadow: 0 6px 18px rgba(34, 39, 36, .14); transition: opacity .2s, transform .2s; }
+.to-top[hidden] { display: grid; opacity: 0; transform: translateY(8px); pointer-events: none; }
+.to-top:hover { border-color: var(--pine); }
+.to-top:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.to-top svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .to-top { transition: none; } }
+
 /* ---- 比較列 ---- */
 .tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; background: var(--white); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px rgba(34, 39, 36, .08); }
 .tray-inner { display: flex; align-items: center; gap: 16px; padding-top: 12px; padding-bottom: 12px; }
@@ -356,6 +364,7 @@ body.has-tray main { padding-bottom: 120px; }
   .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mobile-cta { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 36; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--white); border-top: 1px solid var(--line); }
   .mobile-cta { display: flex; gap: 10px; }
+  .to-top { right: 16px; bottom: calc(16px + var(--bottom-bar, 0px)); width: 44px; height: 44px; }
   .mobile-cta .btn-line { margin: 0; flex: 1; }
   .fee-card .btn-tel { display: none; }
   .consult { grid-template-columns: 1fr; gap: 24px; padding-top: 24px; }

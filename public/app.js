@@ -578,6 +578,23 @@
     show(i);
   }
 
+  // ---- 回到頂端：往下捲一段後出現在右下角，會自動避開底部的比較列和 LINE 預約列 ----
+  const toTop = $("#to-top");
+  function placeToTop() {
+    const bars = [$("#compare-tray"), $(".mobile-cta")].filter((el) => el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).position === "fixed");
+    const h = Math.max(0, ...bars.map((el) => el.getBoundingClientRect().height));
+    toTop.style.setProperty("--bottom-bar", `${h}px`);
+    toTop.hidden = window.scrollY < 600;
+  }
+  toTop.addEventListener("click", () => {
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: smooth ? "smooth" : "auto" });
+  });
+  window.addEventListener("scroll", placeToTop, { passive: true });
+  window.addEventListener("resize", placeToTop);
+  window.addEventListener("hashchange", () => setTimeout(placeToTop, 50));
+  new MutationObserver(placeToTop).observe($("#compare-tray"), { attributes: true, attributeFilter: ["hidden"] });
+
   // ---- 比較頁 ----
   let onlyDiff = false;
   function renderCompare() {
