@@ -9,7 +9,7 @@
 
 import { parseListingText, autoTitle, PARKING_TYPES } from "./parse.js";
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
 const TARGET_TTL = 30 * 60;
 const MAX_PHOTOS = 30;
 
@@ -120,7 +120,7 @@ async function handle(env, e, core, origin) {
 const HELP = `【怎麼用】
 1. 新增物件：直接貼上記事本的物件資料，會自動上架，並回覆物件編號。
 2. 加照片：新增或查詢物件後 30 分鐘內傳照片，會加到那一間（第一張是封面）。
-3. 改狀態：傳「A123 自租下」（也可以用 自住下、禁上各大平台、上架）。
+3. 改狀態：傳「A123 自租下」（也可以用 自住下、禁上各大平台、不合作、上架）。
 4. 改資料：傳「A123 租金 15000」或「A123」換行後貼要改的欄位。
 5. 查詢：傳「A123」看這間的資料。
 
@@ -172,7 +172,7 @@ async function handleText(env, uid, text, core, origin) {
       await core.setStatus(env, id, st);
       return st === "上架" ? `${id} 已重新上架。\n${origin}/#/${id}` : `${id} 已改成「${st}」，網站上不會再顯示這間。`;
     }
-    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？請傳「${id} 自租下」、「${id} 自住下」或「${id} 禁上各大平台」。`;
+    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？請傳「${id} 自租下」、「${id} 自住下」、「${id} 禁上各大平台」或「${id} 不合作」。`;
     if (/^(刪除照片|照片清空|清空照片)$/.test(rest.replace(/\s/g, ""))) {
       await core.save(env, id, { ...l, photos: [] }, l.status);
       return `${id} 的照片都清掉了，可以重新傳照片。`;

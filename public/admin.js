@@ -15,7 +15,7 @@
     includes: ["管理費", "水費", "電費", "網路費", "瓦斯費", "清潔費"],
   };
   const PUBLIC = "上架";
-  let statuses = ["上架", "自租下", "自住下", "禁上各大平台"];
+  let statuses = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
   let listings = [];
   let tab = "all";
   let editing = null; // 正在編輯的物件（新增時為 {}）

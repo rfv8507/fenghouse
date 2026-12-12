@@ -133,7 +133,7 @@
       const res = await fetch(cfg.listingsUrl, { cache: "no-store" });
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
-      // 只顯示「上架」；自租下、自住下、禁上各大平台等狀態一律不顯示
+      // 只顯示「上架」；自租下、自住下、禁上各大平台、不合作等狀態一律不顯示
       listings = (data.listings || []).filter((l) => l.status === "上架");
       if (data.generatedAt) $("#updated").textContent = `物件資料更新於 ${new Date(data.generatedAt).toLocaleDateString("zh-TW")}`;
     } catch (e) {
