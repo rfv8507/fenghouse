@@ -140,6 +140,83 @@ def scroll_item_to(win, idx, target_top, tol=40):
     return lst, items[idx]
 
 
+def use_fast_lists():
+    """補抓照片用的快速模式（跟每日檢查一樣）：記事列表只找一次、記事清單只在需要時重數、捲動後少等一點"""
+    global note_list, note_items, scroll_item_to, wheel
+    orig_list = note_list
+    cache = {"lst": None, "items": None}
+
+    def cached_list(win):
+        lst = cache["lst"]
+        if lst is not None:
+            try:
+                if lst.rectangle().height() > 100:
+                    return lst
+            except Exception:
+                pass
+        cache["lst"] = orig_list(win)
+        cache["items"] = None
+        return cache["lst"]
+
+    def fast_items(lst):
+        ch = lst.children()
+        k = 0
+        while k < min(3, len(ch)) and (ch[k].element_info.control_type != "Button" or ch[k].rectangle().height() <= 90):
+            k += 1
+        items = ch[k:]
+        while items and (items[-1].element_info.control_type != "Button" or items[-1].rectangle().height() <= 90):
+            items.pop()
+        return items
+
+    def items_of(lst, refresh=False):
+        if refresh or cache["items"] is None:
+            cache["items"] = fast_items(lst)
+        return cache["items"]
+
+    def quick_wheel(lst, notches):
+        l, t, r, b = rect(lst)
+        pyautogui.moveTo((l + r) // 2, (t + b) // 2)
+        pyautogui.scroll(int(-120 * notches))
+        time.sleep(0.3)
+
+    def fast_scroll(win, idx, target_top, tol=40):
+        lst = cached_list(win)
+        items = items_of(lst)
+        if idx >= len(items):  # 還沒載入：捲到底讓 LINE 載入更多
+            for _ in range(8):
+                before = len(items)
+                quick_wheel(lst, 10)
+                time.sleep(0.7)
+                items = items_of(lst, refresh=True)
+                if idx < len(items):
+                    break
+                if len(items) == before:
+                    time.sleep(1.0)
+            if idx >= len(items):
+                return lst, None
+        last = None
+        for _ in range(60):
+            try:
+                top = items[idx].rectangle().top
+            except Exception:
+                items = items_of(lst, refresh=True)
+                if idx >= len(items):
+                    return lst, None
+                continue
+            d = top - target_top
+            if abs(d) <= tol or (last is not None and top == last):
+                return lst, items[idx]
+            last = top
+            notches = max(0.25, min(8, abs(d) / 120))
+            quick_wheel(lst, notches if d > 0 else -notches)
+        return lst, items[idx]
+
+    note_list = cached_list
+    note_items = lambda lst: items_of(lst)
+    scroll_item_to = fast_scroll
+    wheel = quick_wheel
+
+
 # ---------------------------------------------------------------- 文字辨識
 def ocr(img):
     """Windows 內建 OCR。深色底先反白、放大三倍比較準。回傳 [(文字, (l, t, r, b)), ...]（原圖座標）"""
@@ -284,7 +361,7 @@ def save_current_photo(viewer, path, debug_dir):
             pyautogui.press("esc")
             time.sleep(0.4)
         return None
-    time.sleep(0.5)  # 等檔案寫完
+    time.sleep(0.25)  # 等檔案寫完
     return got
 
 
@@ -651,6 +728,14 @@ def more_photos(win, args, out, debug_dir):
         redo = {}
     targets = [t for t in targets if t not in notfound] + [t for t in targets if t in notfound]
     idx_info = folder_index(out)
+    use_fast_lists()
+    gone = set()  # 每日檢查發現已經從記事本刪掉的記事，不用找了
+    daily = out / "_daily" / "state.json"
+    if daily.exists():
+        try:
+            gone = set(json.loads(daily.read_text(encoding="utf-8")).get("gone", []))
+        except Exception:
+            pass
     ok = miss = 0
     for name in targets:
         folder = out / name
@@ -661,6 +746,9 @@ def more_photos(win, args, out, debug_dir):
         meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
         if meta.get("morePhotos"):
             continue  # 補抓過了
+        if name in gone:
+            log(f"– {name}  每日檢查發現這則已經從記事本刪掉，略過")
+            continue
         idx0 = int(name) - 1
         log(f"… {name} 找第 {idx0 + shift + 1} 則附近")
         photo_dir = folder / "photos"
