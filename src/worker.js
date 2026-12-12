@@ -1,6 +1,6 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
-import { publicTitle, autoLocation, hasRoad } from "./parse.js";
+import { publicTitle, autoLocation, hasRoad, stripPrivate } from "./parse.js";
 import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
@@ -25,7 +25,8 @@ function publicView(l) {
   out.title = publicTitle(l);
   if (Number(l.floor) > 0 && Number(l.totalFloors) > 0 && Number(l.floor) > Number(l.totalFloors)) out.rooftop = true;
   if (!out.location || hasRoad(out.location)) out.location = autoLocation(l);
-  if (out.description) out.description = out.description.split("\n").filter((x) => !ADDRESS_LINE.test(x)).join("\n");
+  // 介紹：拿掉門牌，以及帶看方式、鑰匙、密碼、房東屋主、電話等內部資訊
+  if (out.description) out.description = stripPrivate(out.description).split("\n").filter((x) => !ADDRESS_LINE.test(x)).join("\n");
   return out;
 }
 
@@ -112,7 +113,7 @@ function clean(input) {
     parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
     parkingFee: PARKING_TYPES.includes(s(input.parking)) ? n(input.parkingFee) : "",
     features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),
-    description: s(input.description), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
+    description: stripPrivate(s(input.description)), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
     listedAt: s(input.listedAt) || new Date().toISOString().slice(0, 10),
   };
 }

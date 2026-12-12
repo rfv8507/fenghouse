@@ -403,7 +403,7 @@ export function parseListingText(raw, opts = {}) {
   if (e.built && !/待/.test(e.built)) desc.push(`完工日期：${e.built}`);
   if (e.garbage && /^有/.test(e.garbage)) desc.push("垃圾代收：有");
   if (e.description) desc.unshift(e.description);
-  if (desc.length) out.description = desc.join("\n");
+  if (desc.length) out.description = stripPrivate(desc.join("\n"));
   if (e.note) out.note = e.note;
   if (e.landlord) out.landlord = e.landlord;
   if (/🈲\s*上?\s*各大平台|禁上各大平台/.test(rawLines.join("\n"))) out.status = "禁上各大平台";
@@ -425,6 +425,10 @@ export function parseListingText(raw, opts = {}) {
   if (loc) out.location = loc;
   return { fields: out, warnings: warn };
 }
+
+// ---------- 不能公開的內部資訊：帶看方式、鑰匙、密碼、房東屋主、電話、同業代號 ----------
+export const PRIVATE_LINE = /帶看|看屋方式|看房方式|鑰匙|密碼|房東|屋主|聯絡|電話|手機|東服|報客資|底價|代理人|社宅|進件|業務|同行|line\s*id|有\s*[|｜]?\s*l?ine|0\d[\d\s-]{7,}|\d{8,}/i;
+export const stripPrivate = (text) => String(text || "").split("\n").filter((x) => !PRIVATE_LINE.test(x) && !/^[\s|｜人$]*$/.test(x)).join("\n").trim();
 
 // ---------- 標題與位置：網站上不出現路名，最多到行政區 ----------
 // 規則：有社區名稱用社區名稱；沒有就用最近的地標或交通站點；再沒有就用行政區加物件優點
