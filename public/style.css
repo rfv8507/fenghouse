@@ -438,3 +438,7 @@ body.has-tray main { padding-bottom: 120px; }
 .inq-msg { margin: 14px 0 0; background: var(--paper); border-radius: var(--r); padding: 10px 12px; font-size: 15px; line-height: 1.7; }
 .inq-msg span { display: block; font-size: 12px; color: var(--stone); }
 @media (max-width: 680px) { .inq-steps li { font-size: 12px; } }
+/* 電腦版：人像圖示旁加「登入」字樣，比較好找 */
+#nav-account { align-items: center; gap: 6px; }
+.nav-label { font-size: inherit; }
+@media (max-width: 680px) { .nav-label { display: none; } }

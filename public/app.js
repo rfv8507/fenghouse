@@ -497,7 +497,7 @@
     a.setAttribute("aria-label", u ? `我的帳號（${u.name || "已登入"}）` : "登入");
     a.innerHTML = u && u.picture
       ? `<img class="nav-avatar" src="${esc(u.picture)}" alt="" width="28" height="28" referrerpolicy="no-referrer">`
-      : `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg>`;
+      : `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg><span class="nav-label">登入</span>`;
     $("#nav-admin").hidden = !me.admin;
   }
   const lineBtn = (next = "#/account") => me.lineLogin
