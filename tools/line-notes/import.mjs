@@ -95,6 +95,9 @@ function build(note) {
 
 // 上架與否：記事裡有寫狀態就照寫的；寫「已租出」之類的算「自租下」；都沒寫就用 --status（預設上架）
 function statusOf(fields, text) {
+  // 第一、二行寫「不合作」＝屋主不合作，廣告要下架（內文裡的「不合作」是在講別的事，不算）
+  const head = text.split("\n").filter((x) => x.trim()).slice(0, 2).join("");
+  if (/不合作/.test(head) && !/今日物件/.test(head.split("不合作")[0])) return { status: "不合作", statusWhy: "記事開頭寫「不合作」" };
   if (fields.status) return { status: fields.status, statusWhy: "記事有寫狀態" };
   const t = text.replace(/\s/g, "");
   for (const s of ["禁上各大平台", "自住下", "自租下"]) if (t.includes(s)) return { status: s, statusWhy: `記事裡有「${s}」` };
