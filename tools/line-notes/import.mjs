@@ -2,12 +2,13 @@
 //
 //   node tools/line-notes/import.mjs                 只產生預覽 export/preview.html，不會上傳
 //   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
+//   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
 //
 // 選項：
 //   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
 //   --site <網址>       預設 https://fenghouse.fengzhaofang.workers.dev
 //   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
-//                       （記事裡有「自租下／自住下／禁上各大平台」就照寫的；有「已出租、已租出」算自租下）
+//                       （記事裡有「自租下／自住下／禁上各大平台／不合作」就照寫的；有「已出租、已租出」算自租下）
 //   --max-photos <數量> 每間最多上傳幾張照片，預設 3
 //   --limit <數量>      這次最多匯入幾間（先小量試跑用）
 //
@@ -22,8 +23,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
+const { placeOf } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
@@ -32,6 +34,7 @@ const STATUS = opt("--status", "上架");
 const MAX_PHOTOS = Number(opt("--max-photos", 3));
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
+const FIX_PLACE = args.includes("--fix-place");
 const STATE_FILE = path.join(DIR, "import-state.json");
 // 挑過的照片：{ "0001": ["02.jpg", "05.jpg"], ... }。有列在裡面的記事只傳這些照片（空陣列＝不傳照片），
 // 用來排除門牌、謄本、大樓外觀等不能公開的照片。沒有這個檔案就照舊傳前幾張。
@@ -76,9 +79,11 @@ function looksLikeListing(fields) {
 
 function build(note) {
   const { fields, warnings } = parseListingText(note.text);
+  const place = placeOf(note.text, fields);
   const data = {
     ...fields,
-    title: fields.title || autoTitle(fields),
+    title: titleOf(fields, note.text, place),
+    community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     features: fields.features || [], pending: fields.pending || [], equipment: fields.equipment || [], includes: fields.includes || [],
     note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
     photos: [],
@@ -91,6 +96,18 @@ function build(note) {
   if (!data.layout && !data.type) problems.push("沒有格局");
   const st = OVERRIDES[note.folder] ? { status: OVERRIDES[note.folder], statusWhy: "每日檢查：記事本上的狀態改了" } : statusOf(fields, note.text);
   return { data, warnings, problems, ...st };
+}
+
+// 標題：記事裡明寫「標題：」而且不是地址就照用；其他用社區名稱／最近地標／優點（place.mjs）
+const ADDRESSY = /\d+\s*號|[路街巷]\s*\d|[路街](?:[一二三四五六七八九十]+段)|[\u4e00-\u9fa5]{1,5}[路街](?:\s|$)/;
+function titleOf(fields, text, place) {
+  const explicit = /^\s*(?:標題|名稱|物件名稱)\s*[:：]/m.test(text) && fields.title && !ADDRESSY.test(fields.title);
+  return explicit ? fields.title : place.title;
+}
+// 舊版匯入當時給的標題和位置（用來分辨後台有沒有被人手動改過）
+function legacyOf(note) {
+  const { fields } = parseListingText(note.text);
+  return { title: fields.title || autoTitle(fields), address: fields.address || "" };
 }
 
 // 上架與否：記事裡有寫狀態就照寫的；寫「已租出」之類的算「自租下」；都沒寫就用 --status（預設上架）
@@ -141,7 +158,7 @@ function writePreview(items, state) {
     const imgs = it.note.photos.slice(0, MAX_PHOTOS).map((p) => `<img src="${esc(path.relative(DIR, p).split(path.sep).join("/"))}" loading="lazy">`).join("");
     return `<tr class="${it.skip ? "dim" : ""}">
 <td>${i + 1}<br><small>${esc(it.note.folder)}</small></td>
-<td>${tag}<br><b>${esc(d.title)}</b><br>${esc(d.address)}<br>上架日 ${esc(d.listedAt || "")}</td>
+<td>${tag}<br><b>${esc(d.title)}</b><br>位置：${esc(`${d.city || "台中市"}${d.district || ""}${d.location ? `，${d.location}` : ""}`)}<br><small style="color:#888">地址（只在後台）：${esc(d.address)}</small><br>上架日 ${esc(d.listedAt || "")}</td>
 <td>${d.rent ? `$${Number(d.rent).toLocaleString()}` : "<b class=bad>沒有租金</b>"}<br>管理費 ${d.mgmtFee === "" ? (d.includes?.includes("管理費") ? "含" : "—") : esc(d.mgmtFee)}<br>
 ${esc(d.layout || d.type || "")} ${d.sizePing ? esc(d.sizePing) + " 坪" : ""}<br>${d.floor ? `${esc(d.floor)}F / ${esc(d.totalFloors || "?")}F` : ""}</td>
 <td>${d.parking ? `${esc(d.parking)}${d.parkingFee ? `，另租 $${esc(d.parkingFee)}` : "，含在租金"}` : "沒有車位"}</td>
@@ -242,6 +259,37 @@ async function upload(items, state) {
   report(created, photos);
 }
 
+// 已上傳的物件：把標題、社區名稱和「位置」改成新規則（不新增、不動地址、照片和狀態）。
+// 後台被人手動改過的標題（和當初匯入的不一樣，也不像地址）不會蓋掉，只列出來。
+async function fixPlace(items, state) {
+  const cookie = await login();
+  const all = (await api(cookie, "GET", "listings")).listings;
+  const byId = new Map(all.map((l) => [l.id, l]));
+  let changed = 0, same = 0, missing = 0;
+  const keptList = [];
+  const done = new Set();
+  for (const it of items) {
+    const st = state.notes[it.note.key];
+    if (!st?.id || done.has(st.id)) continue;
+    done.add(st.id);
+    const cur = byId.get(st.id);
+    if (!cur) { missing++; continue; }
+    const old = legacyOf(it.note);
+    const next = { ...cur, community: it.data.community, location: it.data.location };
+    const t = cur.title || "";
+    if (t !== it.data.title) {
+      if (t === old.title || ADDRESSY.test(t) || !t) next.title = it.data.title;
+      else keptList.push(`${st.id} 標題「${t}」（後台改過，沒動；建議改成「${it.data.title}」）`);
+    }
+    if (["title", "community", "location"].every((k) => (next[k] || "") === (cur[k] || ""))) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
+    changed++;
+    console.log(`✓ ${st.id}  ${next.title}　｜　位置：${next.district || ""}${next.location ? `，${next.location}` : ""}`);
+  }
+  if (keptList.length) console.log(`\n後台手動改過、這次沒動的：\n  ${keptList.join("\n  ")}`);
+  console.log(`\n改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到（可能已刪除）` : ""}。到網站看看：${SITE}\n`);
+}
+
 function report(created, photos) {
   console.log(`\n這次新增 ${created} 間、上傳 ${photos} 張照片。到後台看看：${SITE}/admin.html\n`);
 }
@@ -259,5 +307,6 @@ writePreview(items, state);
 const ready = items.filter((x) => !x.skip);
 console.log(`讀到 ${notes.length} 則記事，可匯入 ${ready.length} 間，${ready.filter((x) => x.problems.length).length} 間缺資料。`);
 console.log(`預覽：${path.join(DIR, "preview.html")}`);
-if (UPLOAD) await upload(items, state);
+if (FIX_PLACE) await fixPlace(items, state);
+else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
