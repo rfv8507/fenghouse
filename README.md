@@ -47,3 +47,11 @@ npm run dev
 ## 部署
 GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 第一次需在 Cloudflare 後台設定祕密變數 `ADMIN_PASSWORD`、`SESSION_SECRET`。
+
+## 客人帳號（LINE 登入）
+
+- 右上角人像圖示 →「會員登入」頁：客人按「用 LINE 登入」，收藏就會存到帳號；沒登入時收藏存在該裝置的瀏覽器，登入時自動合併進帳號。
+- 同一頁下方「管理員登入」輸入後台密碼，會直接進管理後台；管理員登入後，電腦版右上角會多一個「後台」連結。
+- 只存 LINE 使用者識別碼、顯示名稱、大頭貼網址和收藏（D1 的 `users`、`favorites` 資料表）。客人可在「我的帳號」自行刪除帳號。
+- 需要在 Cloudflare 設定兩個祕密變數：`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`（LINE Developers 建立 LINE Login 頻道取得），Callback URL 填 `https://<網站網址>/api/auth/line/callback`。沒設定時登入按鈕會顯示「還在設定中」。
+- 重新整理網頁會回到最上面並清掉篩選條件；比較清單不保存。網頁檔案設定為不讓瀏覽器暫存（`public/_headers`）。

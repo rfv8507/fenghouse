@@ -26,3 +26,8 @@ CREATE TABLE IF NOT EXISTS listing_views (
 
 -- LINE 小幫手的綁定碼、已綁定帳號、照片要加到哪一間（需要立即一致，所以不放 KV）
 CREATE TABLE IF NOT EXISTS line_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER);
+
+-- 客人帳號（LINE 登入）：只存 LINE 使用者識別碼、顯示名稱、大頭貼網址
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT, picture TEXT, created_at TEXT NOT NULL, last_login TEXT NOT NULL);
+-- 客人收藏的物件
+CREATE TABLE IF NOT EXISTS favorites (user_id TEXT NOT NULL, listing_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, listing_id));

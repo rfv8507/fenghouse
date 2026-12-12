@@ -440,7 +440,7 @@ export function communityName(raw) {
 export const isCommunity = (name) => !!communityName(name);
 // 有沒有路名（○○路、○○街、○○大道、○段、○巷、○號）
 export const hasRoad = (s) => {
-  const t = String(s || "").replace(/商店街|老街|步行街|美食街|徒步街/g, "");
+  const t = String(s || "").replace(/商店街|老街|步行街|美食街|徒步街|網路|路易|鐵路|一路|路線/g, "");
   return /[\u4e00-\u9fa5](?:路|街|大道)(?!商圈|夜市|口)/.test(t) || /\d+\s*(?:巷|弄|號(?![樓棟館]))/.test(t);
 };
 // 網站上的標題：拿掉門牌、樓層；有路名或像房間指引（左邊、那扇門）就重新產生

@@ -22,6 +22,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg>
           <span id="saved-n" class="nav-badge"></span>
         </a>
+        <a href="/admin.html" id="nav-admin" class="nav-admin" hidden>後台</a>
+        <a href="#/account" id="nav-account" data-nav="account" class="nav-icon" aria-label="登入">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg>
+        </a>
       </nav>
     </div>
   </header>
@@ -103,6 +107,22 @@
         <p class="consult-alt">表單沒有出現？<a id="consult-open" href="#" target="_blank" rel="noopener">在新分頁開啟表單</a></p>
       </div>
     </section>
+    <section id="account-view" class="account" hidden></section>
+    <section id="privacy-view" class="privacy" hidden>
+      <h1 class="page-title">隱私權說明</h1>
+      <p>豐找房由巨兆地產有限公司經營。這裡說明網站會拿到哪些資料、怎麼使用。</p>
+      <h2>用 LINE 登入時</h2>
+      <p>我們只會從 LINE 拿到你的<strong>顯示名稱、大頭貼</strong>和一組 LINE 給本網站專用的<strong>使用者識別碼</strong>。不會拿到你的電話、Email、好友名單或聊天內容，也不會用你的名義在 LINE 發訊息。</p>
+      <p>這些資料只用來讓你登入，並保存你收藏的物件。</p>
+      <h2>沒有登入時</h2>
+      <p>你收藏的物件只存在你這台裝置的瀏覽器裡，我們看不到。清除瀏覽器資料就會一起清掉。</p>
+      <h2>瀏覽統計</h2>
+      <p>網站只記錄每天有多少人用手機或電腦來看、每間物件被看了幾次，不記 IP 位址，也不會辨識是誰。</p>
+      <h2>不提供給別人</h2>
+      <p>我們不會把你的資料賣給或提供給任何第三方。資料存放在 Cloudflare 的伺服器上。</p>
+      <h2>刪除資料</h2>
+      <p>登入後到「<a href="#/account">我的帳號</a>」按「刪除帳號」，你的名稱、大頭貼和收藏會立刻全部刪除。也可以透過頁尾的官方 LINE 或電話請我們幫你刪除。</p>
+    </section>
   </main>
 
   <button type="button" id="to-top" class="to-top" aria-label="回到頁面頂端" hidden>
@@ -155,6 +175,7 @@
       <p>巨兆地產有限公司</p>
       <p>經紀人：謝百舉（112）中市經紀字第02098號</p>
       <p>營業員證號：（115）登字第508820號</p>
+      <p><a href="#/privacy">隱私權說明</a></p>
     </div>
   </footer>
 

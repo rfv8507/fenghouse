@@ -2,7 +2,16 @@
   const cfg = window.SITE_CONFIG || {};
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view") };
+  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view"), account: $("#account-view"), privacy: $("#privacy-view") };
+  const PAGES = ["saved", "compare", "consult", "account", "privacy"];
+
+  // ---- 重新整理＝全部重來：回到最上面、清掉篩選條件（分享出去的連結第一次打開時仍保留條件） ----
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  const navType = (performance.getEntriesByType?.("navigation")[0] || {}).type;
+  const loginFlag = new URLSearchParams(location.search).get("login");
+  if (navType === "reload" || loginFlag) history.replaceState(null, "", location.pathname + location.hash);
+  window.scrollTo(0, 0);
+  try { localStorage.removeItem("fzf-compare"); } catch {}
   const grid = $("#grid");
   const form = $("#filters");
   let listings = [];
@@ -66,7 +75,7 @@
       const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
       if (localStorage.getItem("fzf-day") !== today) { localStorage.setItem("fzf-day", today); v = 1; }
     } catch {}
-    const l = r && !["saved", "compare", "consult"].includes(r) ? r : "";
+    const l = r && !PAGES.includes(r) ? r : "";
     const body = JSON.stringify({ d: device, v, l });
     try {
       if (navigator.sendBeacon) navigator.sendBeacon("/api/hit", new Blob([body], { type: "application/json" }));
@@ -74,13 +83,14 @@
     } catch {}
   }
 
-  // ---- 收藏與比較（存在這台裝置上） ----
+  // ---- 收藏：沒登入時存在這台裝置的瀏覽器，用 LINE 登入後存到帳號。比較清單不保存，重新整理就清空 ----
   const store = {
     get(k) { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } },
-    set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
+  let me = { user: null, admin: false, lineLogin: false };
   let saved = new Set(store.get("fzf-saved"));
-  let compare = store.get("fzf-compare");
+  let compare = [];
   const MAX_COMPARE = 3;
 
   // ---- 篩選條件 ----
@@ -129,6 +139,7 @@
 
   // ---- 載入 ----
   async function load() {
+    const meReq = fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     try {
       const res = await fetch(cfg.listingsUrl, { cache: "no-store" });
       if (!res.ok) throw new Error(res.status);
@@ -142,7 +153,7 @@
     }
     const ids = new Set(listings.map((l) => l.id));
     saved = new Set([...saved].filter((id) => ids.has(id)));
-    compare = compare.filter((id) => ids.has(id));
+    await applyMe(await meReq);
     persist();
     renderContact();
     buildControls();
@@ -419,9 +430,10 @@
   function update() { writeUrl(); if (currentRoute === "" || currentRoute === "saved") renderList(currentRoute === "saved"); else renderControls(); }
 
   // ---- 收藏、比較 ----
-  function persist() { store.set("fzf-saved", [...saved]); store.set("fzf-compare", compare); renderBadges(); }
+  // 登入的人收藏存在帳號；沒登入存在這台裝置
+  function persist() { if (!me.user) store.set("fzf-saved", [...saved]); renderBadges(); }
   function renderBadges() {
-    $("#saved-n").textContent = saved.size || "";
+    $("#saved-n").textContent = listings.filter((l) => saved.has(l.id)).length || "";
     const tray = $("#compare-tray");
     tray.hidden = compare.length === 0 || currentRoute === "compare";
     document.body.classList.toggle("has-tray", !tray.hidden);
@@ -433,13 +445,123 @@
     $("#tray-go").setAttribute("aria-disabled", String(compare.length < 2));
   }
   function toggleSaved(id) {
-    saved.has(id) ? saved.delete(id) : saved.add(id);
+    const on = !saved.has(id);
+    on ? saved.add(id) : saved.delete(id);
     persist();
+    if (me.user) {
+      fetch(`/api/favorites/${encodeURIComponent(id)}`, { method: on ? "PUT" : "DELETE", credentials: "same-origin" })
+        .then(async (r) => {
+          if (r.ok) return;
+          const d = await r.json().catch(() => ({}));
+          if (r.status === 401) { me.user = null; renderAccountNav(); flash("登入已過期，請重新登入，收藏才會存到帳號"); return; }
+          on ? saved.delete(id) : saved.add(id); persist(); syncFavButtons(id); flash(d.error || "收藏沒有存到，請再試一次");
+        })
+        .catch(() => { on ? saved.delete(id) : saved.add(id); persist(); syncFavButtons(id); flash("網路不穩，收藏沒有存到"); });
+    }
+    syncFavButtons(id);
+  }
+  function syncFavButtons(id) {
     $$(`[data-fav="${CSS.escape(id)}"]`).forEach((b) => {
       b.setAttribute("aria-pressed", String(saved.has(id)));
+      b.setAttribute("aria-label", b.getAttribute("aria-label").replace(/^(取消收藏|收藏)/, saved.has(id) ? "取消收藏" : "收藏"));
     });
     if (currentRoute === "saved") renderList(true);
   }
+
+  // ---- 帳號（LINE 登入） ----
+  async function applyMe(data) {
+    if (!data) return;
+    me = data;
+    if (me.user) {
+      // 第一次登入：把這台裝置上的收藏併進帳號，之後就以帳號為準
+      const local = store.get("fzf-saved");
+      let favs = me.favorites || [];
+      if (local.length) {
+        const r = await fetch("/api/favorites/merge", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: local }) }).catch(() => null);
+        if (r && r.ok) { favs = (await r.json()).favorites; try { localStorage.removeItem("fzf-saved"); } catch {} }
+      }
+      saved = new Set(favs);
+    }
+    renderAccountNav();
+  }
+  function renderAccountNav() {
+    const a = $("#nav-account");
+    const u = me.user;
+    a.setAttribute("aria-label", u ? `我的帳號（${u.name || "已登入"}）` : "登入");
+    a.innerHTML = u && u.picture
+      ? `<img class="nav-avatar" src="${esc(u.picture)}" alt="" width="28" height="28" referrerpolicy="no-referrer">`
+      : `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg>`;
+    $("#nav-admin").hidden = !me.admin;
+  }
+  const lineBtn = (next = "#/account") => me.lineLogin
+    ? `<a class="btn-line-login" href="/api/auth/line/start?next=${encodeURIComponent(next)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c-5 0-9 3.2-9 7.2 0 3.6 3.2 6.6 7.5 7.1.3.1.7.2.8.5.1.2.1.6 0 .8l-.1.8c0 .2-.2.9.8.5s5.4-3.2 7.4-5.5c1.4-1.5 2-3 2-4.2 0-4-4-7.2-9-7.2Z"/></svg>用 LINE 登入</a>`
+    : `<p class="account-note">LINE 登入還在設定中，暫時無法使用。收藏會先存在這台裝置上。</p>`;
+  function renderAccount() {
+    document.title = "會員登入｜豐找房";
+    const u = me.user;
+    const nSaved = listings.filter((l) => saved.has(l.id)).length;
+    const adminBox = me.admin
+      ? `<div class="account-admin"><p>你目前以管理員身分登入。</p><a class="primary-btn" href="/admin.html">前往管理後台</a></div>`
+      : `<details class="admin-login">
+          <summary>管理員登入</summary>
+          <form id="admin-login-form" autocomplete="on">
+            <label class="field"><span>後台密碼</span><input class="text-input" type="password" name="password" autocomplete="current-password" required></label>
+            <button type="submit" class="primary-btn">登入後台</button>
+            <p class="form-error" role="alert" id="admin-login-error"></p>
+          </form>
+        </details>`;
+    views.account.innerHTML = u ? `
+      <div class="account-card">
+        <div class="account-who">
+          ${u.picture ? `<img src="${esc(u.picture)}" alt="" width="72" height="72" referrerpolicy="no-referrer">` : ""}
+          <div><h1 class="page-title">${esc(u.name || "會員")}</h1><p>已用 LINE 登入。收藏的物件存在帳號裡，換手機或電腦登入也看得到。</p></div>
+        </div>
+        <ul class="account-links">
+          <li><a href="#/saved">我的收藏<span>${nSaved} 間</span></a></li>
+          ${cfg.consultFormUrl ? `<li><a href="#/consult">填寫找房需求表單</a></li>` : ""}
+        </ul>
+        <div class="account-actions">
+          <button type="button" class="text-btn" id="logout-btn">登出</button>
+          <button type="button" class="text-btn danger" id="delete-btn">刪除帳號</button>
+        </div>
+      </div>
+      ${me.admin ? adminBox : ""}` : `
+      <div class="account-card">
+        <h1 class="page-title">會員登入</h1>
+        <p>用 LINE 登入後，收藏的物件會存到你的帳號，換手機或電腦都看得到。不用另外註冊或記密碼。</p>
+        ${lineBtn()}
+        <p class="account-fine">沒登入也能收藏，只是會存在這台裝置的瀏覽器裡。登入時會自動併進帳號。我們只會拿到你的 LINE 名稱和大頭貼，詳見<a href="#/privacy">隱私權說明</a>。</p>
+      </div>
+      <div class="account-staff">${adminBox}</div>`;
+  }
+  async function adminLogin(form) {
+    const btn = form.querySelector("button"), err = $("#admin-login-error");
+    btn.disabled = true; err.textContent = "";
+    try {
+      const r = await fetch("/api/admin/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: form.password.value.trim() }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "登入失敗");
+      location.href = "/admin.html";
+    } catch (e) { err.textContent = e.message; btn.disabled = false; }
+  }
+  document.addEventListener("submit", (e) => {
+    if (e.target.id === "admin-login-form") { e.preventDefault(); adminLogin(e.target); }
+  });
+  document.addEventListener("click", async (e) => {
+    if (e.target.id === "logout-btn") {
+      await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+      me.user = null; saved = new Set(); persist(); renderAccountNav(); renderAccount(); flash("已登出");
+    }
+    if (e.target.id === "delete-btn") {
+      const b = e.target;
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "再按一次確定刪除（收藏會一起清掉）"; return; }
+      const r = await fetch("/api/me/delete", { method: "POST", credentials: "same-origin" }).catch(() => null);
+      if (r && r.ok) { me.user = null; saved = new Set(); persist(); renderAccountNav(); renderAccount(); flash("帳號已刪除"); }
+      else flash("刪除失敗，請再試一次");
+    }
+  });
+  function renderPrivacy() { document.title = "隱私權說明｜豐找房"; }
+
   function toggleCompare(id) {
     if (compare.includes(id)) compare = compare.filter((x) => x !== id);
     else if (compare.length >= MAX_COMPARE) { flash(`最多比較 ${MAX_COMPARE} 間，請先移除一間`); return; }
@@ -673,22 +795,32 @@
     currentRoute = r;
     const isList = r === "" || r === "saved";
     const isConsult = r === "consult";
+    const isPage = PAGES.includes(r) && !isList;
     views.list.hidden = !isList;
-    views.detail.hidden = isList || r === "compare" || isConsult;
+    views.detail.hidden = isList || isPage;
     views.compare.hidden = r !== "compare";
     views.consult.hidden = !isConsult;
+    views.account.hidden = r !== "account";
+    views.privacy.hidden = r !== "privacy";
     $("#hero").hidden = !isList;
-    document.body.classList.toggle("on-detail", !isList && r !== "compare" && !isConsult);
-    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "saved" ? "saved" : isList ? "list" : "")));
+    document.body.classList.toggle("on-detail", !isList && !isPage);
+    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "saved" ? "saved" : r === "account" ? "account" : isList ? "list" : "")));
     if (r !== currentTracked) { currentTracked = r; track(r); }
     if (isList) { document.title = "豐找房｜台中租屋"; renderList(r === "saved"); }
     else if (isConsult) renderConsult();
     else if (r === "compare") renderCompare();
+    else if (r === "account") renderAccount();
+    else if (r === "privacy") renderPrivacy();
     else renderDetail(r);
     renderBadges();
     if (!isList) window.scrollTo(0, 0);
   }
 
   window.addEventListener("hashchange", route);
-  load();
+  load().then(() => {
+    if (loginFlag === "ok" && me.user) flash(`歡迎，${me.user.name || ""}！收藏會存到你的帳號`);
+    else if (loginFlag === "cancel") flash("已取消 LINE 登入");
+    else if (loginFlag === "fail") flash("LINE 登入沒有成功，請再試一次");
+    else if (loginFlag === "off") flash("LINE 登入還在設定中，暫時無法使用");
+  });
 })();

@@ -1,6 +1,7 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
 import { publicTitle, autoLocation, hasRoad } from "./parse.js";
+import { accountRoutes } from "./auth.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
@@ -37,6 +38,10 @@ export default {
       if (p === "/api/line/webhook" && request.method === "POST") return await lineWebhook(request, env, ctx, core);
       if (p === "/api/admin/login" && request.method === "POST") return await login(request, env);
       if (p === "/api/admin/logout" && request.method === "POST") return await logout();
+      if (p.startsWith("/api/auth/") || p === "/api/me" || p === "/api/me/delete" || p.startsWith("/api/favorites")) {
+        const r = await accountRoutes(request, env, p, isAuthed);
+        if (r) return r;
+      }
       if (p.startsWith("/api/admin/")) {
         if (!(await isAuthed(request, env))) return json({ error: "請先登入" }, 401);
         return await admin(request, env, p.slice("/api/admin/".length));
