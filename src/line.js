@@ -232,7 +232,7 @@ function applyEdit(l, f) {
   const names = {
     title: "標題", address: "地址", district: "行政區", mrt: "捷運站", type: "類型", building: "型態", layout: "格局", rooms: "房數",
     sizePing: "坪數", floor: "樓層", totalFloors: "總樓層", rent: "租金", mgmtFee: "管理費", parking: "車位", parkingFee: "車位另租",
-    gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加",
+    gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加", community: "社區", location: "網站位置",
   };
   for (const k of Object.keys(names)) {
     if (k in f && f[k] !== l[k]) { l[k] = f[k]; changed.push(names[k]); }

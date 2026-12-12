@@ -299,7 +299,7 @@
   // ---- 篩選 ----
   function matches(l) {
     const q = form.q.value.trim().toLowerCase();
-    if (q && ![l.id, l.title, l.city, l.district, l.address, l.mrt, l.layout, l.type].join(" ").toLowerCase().includes(q)) return false;
+    if (q && ![l.id, l.title, l.city, l.district, l.location, l.mrt, l.layout, l.type].join(" ").toLowerCase().includes(q)) return false;
     for (const k of AREA_FIELDS) if (form[k].value && l[k] !== form[k].value) return false;
     const t = total(l);
     if (rentMin && !(t >= Number(rentMin))) return false;
@@ -489,7 +489,7 @@
       <div class="detail-grid">
         <article class="d-main">
           <h1>${esc(l.title)}</h1>
-          <p class="d-place">${esc(place(l))}${l.mrt ? `，近${esc(l.mrt)}` : ""}</p>
+          <p class="d-place">${esc(place(l))}${l.location ? `，${esc(l.location)}` : ""}</p>
           ${conds(l)}
           <dl class="facts">
             ${fact("格局", l.layout)}
@@ -503,7 +503,7 @@
           ${l.description ? `<section class="d-sec"><h2>物件介紹</h2><p class="desc">${esc(l.description)}</p></section>` : ""}
           ${list("設備", l.equipment)}
           ${list("租金包含", l.includes)}
-          ${l.address ? `<section class="d-sec"><h2>位置</h2><p>${esc(l.address)}</p></section>` : ""}
+          <section class="d-sec"><h2>位置</h2><p>${esc([place(l), l.location].filter(Boolean).join("，"))}</p><p class="d-note">詳細地址會在約看房時告訴你。</p></section>
         </article>
         <aside class="fee-card">
           ${priceBlock(l)}
@@ -610,6 +610,7 @@
       ["租金", (l) => `${money(l.rent)} 元`],
       ["管理費", (l) => (num(l.mgmtFee) > 0 ? `${money(l.mgmtFee)} 元` : "無／已含")],
       ["區域", (l) => place(l)],
+      ["位置", (l) => l.location || "—"],
       ["捷運站", (l) => l.mrt || "—"],
       ["格局", (l) => l.layout || "—"],
       ["坪數", (l) => (l.sizePing ? `約 ${l.sizePing} 坪` : "—")],

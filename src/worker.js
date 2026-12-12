@@ -1,5 +1,6 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
+import { publicTitle, autoLocation, hasRoad } from "./parse.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
@@ -13,8 +14,17 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PUBLIC_FIELDS = [
   "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors",
   "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "equipment", "includes",
-  "status", "listedAt", "photos", "address", "description",
+  "status", "listedAt", "photos", "location", "description",
 ];
+// 地址只給後台看：網站上的標題、位置、介紹都不出現路名和門牌
+const ADDRESS_LINE = /地址|\d+\s*(?:巷|弄|號(?![樓棟館]))/;
+function publicView(l) {
+  const out = Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]]));
+  out.title = publicTitle(l);
+  if (!out.location || hasRoad(out.location)) out.location = autoLocation(l);
+  if (out.description) out.description = out.description.split("\n").filter((x) => !ADDRESS_LINE.test(x)).join("\n");
+  return out;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -87,7 +97,7 @@ function clean(input) {
   const arr = (v) => (Array.isArray(v) ? v : String(v || "").split(/[,，、\n]/)).map((x) => String(x).trim()).filter(Boolean);
   return {
     title: s(input.title), city: s(input.city) || "台中市", district: s(input.district), mrt: s(input.mrt),
-    address: s(input.address), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
+    address: s(input.address), location: s(input.location) || autoLocation(input), community: s(input.community), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
     sizePing: n(input.sizePing), floor: n(input.floor), totalFloors: n(input.totalFloors), building: s(input.building),
     rooftop: !!input.rooftop, gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
     parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
@@ -146,7 +156,7 @@ async function publicListings(env) {
   const all = await readAll(env);
   const listings = all
     .filter((l) => l.status === PUBLIC_STATUS && !problemsOf(l).some((m) => isBlocking(m) && m !== "沒有照片"))
-    .map((l) => Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]])));
+    .map(publicView);
   return json({ generatedAt: new Date().toISOString(), listings }, 200, { "cache-control": "public, max-age=60" });
 }
 

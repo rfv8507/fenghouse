@@ -176,6 +176,7 @@ main { padding-bottom: 64px; }
 .facts dd { margin: 2px 0 0; font-weight: 500; }
 .d-sec { padding: 32px 0; border-bottom: 1px solid var(--line); }
 .d-sec h2 { margin: 0 0 16px; font-family: var(--serif); font-size: 24px; }
+.d-note { color: var(--stone); font-size: 14px; margin: 8px 0 0; }
 .desc { white-space: pre-line; max-width: 40em; }
 .checks { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; }
 .checks li::before { content: "✓"; color: var(--pine); margin-right: 8px; }

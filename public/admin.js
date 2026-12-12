@@ -305,7 +305,7 @@
   function collect() {
     const fd = new FormData(f);
     const out = {};
-    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "rooms", "layout", "sizePing", "floor", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
       out[k] = (fd.get(k) ?? "").toString().trim();
     out.rooftop = f.elements.namedItem("rooftop").checked;
     for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);
