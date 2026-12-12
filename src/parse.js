@@ -427,7 +427,7 @@ export function parseListingText(raw, opts = {}) {
 }
 
 // ---------- 不能公開的內部資訊：帶看方式、鑰匙、密碼、房東屋主、電話、同業代號 ----------
-export const PRIVATE_LINE = /帶看|看屋方式|看房方式|鑰匙|密碼|房東|屋主|聯絡|電話|手機|東服|報客資|底價|代理人|社宅|進件|業務|同行|line\s*id|有\s*[|｜]?\s*l?ine|0\d[\d\s-]{7,}|\d{8,}/i;
+export const PRIVATE_LINE = /帶看|看屋方式|看房方式|鑰匙|密碼|門禁|磁扣|感應扣|房東|屋主|代管|聯絡|電話|手機|東服|報客資|底價|代理人|社宅|進件|業務|同行|同業|紅包|有賴|開發[:：]|先生|小姐|太太|女士|line\s*id|有\s*[|｜]?\s*l?ine|0\d[\d\s-]{7,}|\d{8,}/i;
 export const stripPrivate = (text) => String(text || "").split("\n").filter((x) => !PRIVATE_LINE.test(x) && !/^[\s|｜人$]*$/.test(x)).join("\n").trim();
 
 // ---------- 標題與位置：網站上不出現路名，最多到行政區 ----------

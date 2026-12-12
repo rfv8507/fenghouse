@@ -423,6 +423,31 @@
     </article>`;
   }
 
+  // ---- 分頁：每頁 15 間 ----
+  const PER_PAGE = 15;
+  let page = 1, pageOf = "";
+  function pagerHtml(pages) {
+    if (pages <= 1) return "";
+    // 顯示第一頁、最後一頁和目前頁前後兩頁，中間用 … 省略
+    const near = matchMedia("(max-width: 680px)").matches ? 1 : 2;
+    const nums = [...new Set([1, pages, ...Array.from({ length: near * 2 + 1 }, (_, i) => page - near + i)])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    let out = "", prev = 0;
+    for (const n of nums) {
+      if (n - prev > 1) out += `<span class="pg-gap" aria-hidden="true">…</span>`;
+      out += n === page ? `<span class="pg-num current" aria-current="page">${n}</span>` : `<button type="button" class="pg-num" data-page="${n}" aria-label="第 ${n} 頁">${n}</button>`;
+      prev = n;
+    }
+    return `<button type="button" class="pg-step" data-page="${page - 1}" ${page === 1 ? "disabled" : ""} aria-label="上一頁"><span class="pg-word">上一頁</span><span class="pg-arrow" aria-hidden="true">‹</span></button>${out}<button type="button" class="pg-step" data-page="${page + 1}" ${page === pages ? "disabled" : ""} aria-label="下一頁"><span class="pg-word">下一頁</span><span class="pg-arrow" aria-hidden="true">›</span></button>`;
+  }
+  $("#pager").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-page]");
+    if (!b || b.disabled) return;
+    page = Number(b.dataset.page);
+    renderList(currentRoute === "saved");
+    const top = $("#list-view").getBoundingClientRect().top + scrollY - ($(".site-header").offsetHeight || 0) - 12;
+    window.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
+
   function renderList(onlySaved) {
     renderControls();
     let items = listings.filter(matches);
@@ -431,12 +456,18 @@
     $("#list-title").textContent = onlySaved ? "我的收藏" : "最新物件";
     $("#count").textContent = `${items.length} 間`;
     $("#more-apply").textContent = `查看 ${items.length} 間物件`;
-    grid.innerHTML = items.length ? items.map(card).join("") : onlySaved
+    if (pageOf !== (onlySaved ? "saved" : "list")) { pageOf = onlySaved ? "saved" : "list"; page = 1; }
+    const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
+    page = Math.min(Math.max(1, page), pages);
+    const shown = items.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+    $("#pager").innerHTML = pagerHtml(pages);
+    if (pages > 1) $("#count").textContent = `${items.length} 間，第 ${page}／${pages} 頁`;
+    grid.innerHTML = items.length ? shown.map(card).join("") : onlySaved
       ? `<div class="empty-state"><strong>還沒有收藏的物件</strong>在物件照片右上角按愛心，就會收進這裡。<a href="#/">去看物件</a></div>`
       : `<div class="empty-state"><strong>沒有符合條件的物件</strong>移除幾個條件，或按「清除全部」重新找。</div>`;
   }
 
-  function update() { writeUrl(); if (currentRoute === "" || currentRoute === "saved") renderList(currentRoute === "saved"); else renderControls(); }
+  function update() { page = 1; writeUrl(); if (currentRoute === "" || currentRoute === "saved") renderList(currentRoute === "saved"); else renderControls(); }
 
   // ---- 收藏、比較 ----
   // 登入的人收藏存在帳號；沒登入存在這台裝置

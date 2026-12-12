@@ -447,3 +447,13 @@ body.has-tray main { padding-bottom: 120px; }
 .service-note { border-bottom: 0; }
 .footer-inner .service-note-text { margin-top: 14px; }
 .service-note-text { font-size: 14px; }
+/* 分頁 */
+.pager:not(:empty) { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; margin: 40px 0 8px; }
+.pg-num, .pg-step { min-width: 44px; height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; cursor: pointer; display: inline-grid; place-items: center; }
+.pg-num:hover, .pg-step:hover:not(:disabled) { border-color: var(--pine); color: var(--pine); }
+.pg-num.current { background: var(--pine); border-color: var(--pine); color: var(--white); cursor: default; }
+.pg-step:disabled { color: var(--line); cursor: default; }
+.pg-gap { color: var(--stone); padding: 0 2px; }
+@media (max-width: 680px) { .pg-num, .pg-step { min-width: 40px; height: 40px; padding: 0 10px; font-size: 14px; } .pager:not(:empty) { gap: 6px; } }
+.pg-arrow { display: none; font-size: 22px; line-height: 1; }
+@media (max-width: 680px) { .pg-word { display: none; } .pg-arrow { display: inline; } .pager:not(:empty) { flex-wrap: nowrap; } }
