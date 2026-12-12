@@ -58,6 +58,8 @@ export async function currentUser(request, env) {
 async function start(request, env) {
   const url = new URL(request.url);
   if (!lineLoginConfigured(env)) return redirect(`/?login=off#/account`);
+  // Channel ID 是 LINE Login 頻道 Basic settings 裡的 10 位數字（不是 U 開頭的使用者 ID）
+  if (!/^\d{6,15}$/.test(loginId(env))) return redirect(`/?login=badid#/account`);
   const state = rand(), nonce = rand();
   const next = safeNext(url.searchParams.get("next"));
   const auth = new URL(`${LINE_AUTH(env)}/oauth2/v2.1/authorize`);

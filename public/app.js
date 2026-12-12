@@ -866,5 +866,6 @@
     else if (loginFlag === "cancel") flash("已取消 LINE 登入");
     else if (loginFlag === "fail") flash("LINE 登入沒有成功，請再試一次");
     else if (loginFlag === "off") flash("LINE 登入還在設定中，暫時無法使用");
+    else if (loginFlag === "badid") flash("LINE 登入設定有誤：LINE_LOGIN_CHANNEL_ID 要填 LINE Login 頻道 Basic settings 裡的數字 Channel ID");
   });
 })();
