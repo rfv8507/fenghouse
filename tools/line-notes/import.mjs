@@ -3,6 +3,7 @@
 //   node tools/line-notes/import.mjs                 只產生預覽 export/preview.html，不會上傳
 //   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
 //   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
+//   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
 //
 // 選項：
@@ -37,6 +38,8 @@ const SYNC_PHOTOS = args.includes("--sync-photos");
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const FIX_PLACE = args.includes("--fix-place");
+const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
+const TAKE_DOWN_STATUS = opt("--down-status", "自租下");
 const STATE_FILE = path.join(DIR, "import-state.json");
 // 挑過的照片：{ "0001": ["02.jpg", "05.jpg"], ... }。有列在裡面的記事只傳這些照片（空陣列＝不傳照片），
 // 用來排除門牌、謄本、大樓外觀等不能公開的照片。沒有這個檔案就照舊傳前幾張。
@@ -275,6 +278,25 @@ async function upload(items, state) {
   report(created, photos);
 }
 
+// 記事本裡已經刪掉的記事：網站上的物件改成下架（預設「自租下」，網站不顯示），其他資料不動
+async function takeDown(state) {
+  if (!STATUSES.includes(TAKE_DOWN_STATUS) || TAKE_DOWN_STATUS === "上架") fail(`--down-status 必須是：${STATUSES.filter((x) => x !== "上架").join("、")}`);
+  const list = new Set(JSON.parse(fs.readFileSync(path.resolve(DIR, TAKE_DOWN), "utf8")).map((x) => String(x).padStart(4, "0")));
+  const cookie = await login();
+  const byId = new Map((await api(cookie, "GET", "listings")).listings.map((l) => [l.id, l]));
+  let n = 0;
+  for (const st of Object.values(state.notes)) {
+    if (!list.has(st.folder) || !st.id) continue;
+    const cur = byId.get(st.id);
+    if (!cur) { console.log(`– ${st.folder} ${st.id} 網站上找不到`); continue; }
+    if (cur.status !== "上架") { console.log(`– ${st.folder} ${st.id} 本來就是「${cur.status}」`); continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...cur, status: TAKE_DOWN_STATUS });
+    n++;
+    console.log(`⬇ ${st.folder} ${st.id} ${cur.title} → ${TAKE_DOWN_STATUS}`);
+  }
+  console.log(`\n下架了 ${n} 間。\n`);
+}
+
 // 已上傳的物件：照片換成 photo-pick.json 挑好的那幾張（照挑選順序，最多 --max-photos 張）。
 // 網站會自動刪掉不再使用的舊照片。每間換好會記在 import-state.json，中斷了再跑一次會接著做。
 async function syncPhotos(items, state) {
@@ -365,7 +387,8 @@ writePreview(items, state);
 const ready = items.filter((x) => !x.skip);
 console.log(`讀到 ${notes.length} 則記事，可匯入 ${ready.length} 間，${ready.filter((x) => x.problems.length).length} 間缺資料。`);
 console.log(`預覽：${path.join(DIR, "preview.html")}`);
-if (FIX_PLACE) await fixPlace(items, state);
+if (TAKE_DOWN) await takeDown(state);
+else if (FIX_PLACE) await fixPlace(items, state);
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
