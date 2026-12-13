@@ -140,11 +140,20 @@ def scroll_item_to(win, idx, target_top, tol=40):
     return lst, items[idx]
 
 
+FAST_CACHE = {"lst": None, "items": None}
+
+
+def forget_lists():
+    """看完照片（開過檢視器）後 LINE 可能重畫記事列表，之前記住的列表和記事都不能再用"""
+    FAST_CACHE["lst"] = None
+    FAST_CACHE["items"] = None
+
+
 def use_fast_lists():
     """補抓照片用的快速模式（跟每日檢查一樣）：記事列表只找一次、記事清單只在需要時重數、捲動後少等一點"""
     global note_list, note_items, scroll_item_to, wheel
     orig_list = note_list
-    cache = {"lst": None, "items": None}
+    cache = FAST_CACHE
 
     def cached_list(win):
         lst = cache["lst"]
@@ -179,29 +188,57 @@ def use_fast_lists():
         pyautogui.scroll(int(-120 * notches))
         time.sleep(0.3)
 
+    def load_until(win, idx):
+        """第 idx 則還沒載入：先捲到目前載入的最後一則，再往下捲讓 LINE 載入更多，直到有第 idx 則。
+        （以前只往下捲固定幾下，離最後一則太遠時根本捲不到底，就會一直「沒有這則」）"""
+        lst = cached_list(win)
+        items = items_of(lst, refresh=True)
+        stall = 0
+        while idx >= len(items):
+            before = len(items)
+            L = rect(lst)
+            for _ in range(80):  # 捲到最後一則出現在畫面上
+                try:
+                    top = items[-1].rectangle().top if items else L[1]
+                except Exception:
+                    break
+                if top < L[3]:
+                    break
+                quick_wheel(lst, min(10, max(1, (top - L[3]) / 120 + 1)))
+            quick_wheel(lst, 10)
+            time.sleep(0.8)
+            items = items_of(lst, refresh=True)
+            if len(items) > before:
+                stall = 0
+                continue
+            stall += 1
+            if stall >= 6:  # 真的到底了（或 LINE 一直沒載入）
+                return lst, items
+            time.sleep(1.0 + stall * 0.5)
+        return lst, items
+
     def fast_scroll(win, idx, target_top, tol=40):
         lst = cached_list(win)
         items = items_of(lst)
-        if idx >= len(items):  # 還沒載入：捲到底讓 LINE 載入更多
-            for _ in range(8):
-                before = len(items)
-                quick_wheel(lst, 10)
-                time.sleep(0.7)
-                items = items_of(lst, refresh=True)
-                if idx < len(items):
-                    break
-                if len(items) == before:
-                    time.sleep(1.0)
+        if idx >= len(items):
+            lst, items = load_until(win, idx)
             if idx >= len(items):
                 return lst, None
         last = None
         for _ in range(60):
             try:
-                top = items[idx].rectangle().top
+                rr = items[idx].rectangle()
+                if rr.height() <= 90:
+                    raise ValueError("stale")  # 列表重畫過，記住的這則已經不是記事
+                top = rr.top
             except Exception:
+                cache["lst"] = None
+                lst = cached_list(win)
                 items = items_of(lst, refresh=True)
                 if idx >= len(items):
-                    return lst, None
+                    lst, items = load_until(win, idx)
+                    if idx >= len(items):
+                        return lst, None
                 continue
             d = top - target_top
             if abs(d) <= tol or (last is not None and top == last):
@@ -581,6 +618,10 @@ def addr_line(text):
     for x in text.splitlines():
         if "地址" in x or "地" in x[:2]:
             return re.sub(r"^.*?地[址]?[:：]?\s*(台中市)?", "", x)
+    # 「地址」兩個字沒認出來：找像地址的那一行（台中市…、…區…路…號）
+    for x in text.splitlines()[:7]:
+        if re.search(r"台中市|中市.{1,3}區", x) or re.search(r"區.{1,8}[路街道巷].{0,12}\d", x):
+            return re.sub(r"^.*?(台中市|中市)", "", x)
     return ""
 
 
@@ -695,9 +736,113 @@ def saved_head(folder, n_lines):
     return "\n".join(lines[:n_lines])
 
 
+def read_heads(win, start):
+    """把第 start 則捲到最上面，一次辨識畫面上看得到開頭的每一則（不用一則一則捲）。
+    回傳 {第幾則: 文字}；空的＝沒有這則"""
+    lst = note_list(win)
+    L = rect(lst)
+    lst, item = scroll_item_to(win, start, L[1] + 8)
+    if item is None:
+        return {}
+    time.sleep(0.2)
+    L = rect(lst)
+    items = note_items(lst)
+    page = grab(*L)
+    out = {}
+    for i in range(start, min(len(items), start + 8)):
+        try:
+            l, t, r, b = rect(items[i])
+        except Exception:
+            break
+        if i > start and t < L[1] - 20:
+            continue
+        if t >= L[3] - 60:
+            break
+        crop = page.crop((l - L[0], max(t, L[1]) - L[1], r - L[0], min(b, L[3]) - L[1]))
+        if crop.height < 60:
+            break
+        grid = photo_grid_top(crop, 50)
+        if grid is None and b > L[3] and i > start:  # 這則的文字還沒完全出現，下一次再讀
+            break
+        crop = crop.crop((0, 0, crop.width, grid or crop.height))
+        lines = ocr(crop)
+        out[i] = "\n".join(s_ for s_, bx in lines if bx[1] >= 45 and not re.search(r"更多|示更|顯示", s_))
+    return out
+
+
+def note_index(out, daily):
+    """認記事用的資料：{代號: [(地址數字, 日期, 開頭文字), ...]}。
+    每則用兩份開頭比：搬家時抓的、每日檢查最近讀到的（兩種辨識結果都比，比較認得出來）"""
+    heads = (daily or {}).get("heads", {})
+    extra = (daily or {}).get("extra", {})
+    in_order = set((daily or {}).get("order", []))
+    info = {}
+
+    def add(name, head):
+        if head and head.strip():
+            info.setdefault(name, []).append((addr_key(addr_line(head)), note_date(head), head))
+
+    for f in sorted(out.iterdir()):
+        if not (f.is_dir() and f.name.isdigit() and (f / "note.txt").exists()):
+            continue
+        if in_order and f.name not in in_order:
+            continue  # 9-new-notes 抓的新記事，每日檢查還沒合併：用每日檢查記的 new-… 那筆
+        add(f.name, saved_head(f, 12))
+        add(f.name, heads.get(f.name, ""))
+    for k, v in extra.items():
+        if k in in_order:
+            add(k, v.get("head") or v.get("fixed") or "")
+            add(k, v.get("fixed") or "")
+    return info
+
+
+def identify(text, info, pos_of, near, window=60):
+    """眼前這則是哪一個代號（認不出來回傳 None）。地址數字一樣的先比；沒讀到地址數字的，只跟位置附近的比"""
+    k = addr_key(addr_line(text))
+    d = note_date(text)
+    best = None
+    cands = {}
+    for name, heads in info.items():
+        pos = pos_of.get(name)
+        if not k and (pos is None or abs(pos - near) > window):
+            continue
+        for k2, d2, head in heads:
+            if k and k2 and k2 != k and not (len(k) >= 2 and k2[:len(k)] == k):
+                continue
+            if d and d2 and d != d2:
+                continue
+            ok, sc = same_note(text, head, d2)
+            if ok and sc > cands.get(name, 0):
+                cands[name] = sc
+    if cands:
+        # 開頭幾乎一樣的（同一間貼兩次、分兩個記事本）分數差不多：選位置最接近的
+        top = max(cands.values())
+        close = [n for n, sc in cands.items() if sc >= top - 0.03]
+        best = ((0, 0), min(close, key=lambda n: (abs(pos_of.get(n, 10 ** 6) - near), -cands[n])))
+    if best is None and len([x for x in text.splitlines() if x.strip()]) >= 3:
+        # 寬鬆一點：附近的記事裡，開頭整段最像、而且明顯比第二像的高
+        sc = []
+        for name, heads in info.items():
+            pos = pos_of.get(name)
+            if pos is None or abs(pos - near) > 25:
+                continue
+            for k2, d2, head in heads:
+                if d and d2 and d != d2:
+                    continue
+                n = len([x for x in text.splitlines() if x.strip()])
+                sc.append((similar(text, "\n".join([x for x in head.splitlines() if x.strip()][: n + 3])), name))
+        sc.sort(reverse=True)
+        if sc and sc[0][0] >= 0.8:
+            second = next((x for x, nm in sc if nm != sc[0][1]), 0)
+            if sc[0][0] - second >= 0.1:
+                best = ((0, 0), sc[0][1])
+    return best[1] if best else None
+
+
 def more_photos(win, args, out, debug_dir):
     """照清單（--more-photos 檔案）回頭補抓指定記事的照片：前面已經存過的跳過，往後再存 --max-photos 張。
-    記事本後來有新增記事的話，編號會往後移，所以每則都先比對文字確認是同一則。"""
+    每則記事在記事本的位置用每日檢查記下的順序（_daily/state.json）估，再用眼前認得出來的記事校正
+    （記事本上面一直有新記事，位置會往下移）。照位置由上往下一路補，不用每次從最上面開始找。"""
     global LOG
     # 不同清單各自記進度（例如 all-photos-1.json → _debug/all-photos-1.log、all-photos-1-state.json）
     stem = Path(args.more_photos).stem
@@ -705,13 +850,17 @@ def more_photos(win, args, out, debug_dir):
     done_key = args.done_key or ("morePhotos" if stem == "more-photos" else stem)
     log(f"===== {time.strftime('%Y-%m-%d %H:%M')} 開始補抓 =====")
     targets = json.loads(Path(args.more_photos).read_text(encoding="utf-8"))
-    targets = sorted(f"{int(x):04d}" for x in targets)
-    # 進度：記事本新增記事造成的編號位移、找不到的記事。下次接著用，找不到的排到最後再試
+    targets = sorted({f"{int(x):04d}" for x in targets})
     state_file = debug_dir / f"{stem}-state.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
-    shift = int(state.get("shift", 0))
+    if state.get("v") != 2:  # 舊版的進度（用資料夾編號算位置）不準，重來
+        state = {"redo": state.get("redo", {})}
+    drift = int(state.get("drift", 0))  # 實際位置 - 每日檢查記的位置（之後又多了幾則新記事）
     notfound = set(state.get("notfound", []))
-    save_state = lambda: state_file.write_text(json.dumps({"shift": shift, "notfound": sorted(notfound)}, ensure_ascii=False), encoding="utf-8")  # redo 處理完就不留
+
+    def save_state():
+        state_file.write_text(json.dumps({"v": 2, "drift": drift, "notfound": sorted(notfound)}, ensure_ascii=False), encoding="utf-8")
+
     redo = state.get("redo", {})  # 之前可能比對錯的：{記事: 原本的照片張數}，把後來補的刪掉重抓
     for name, keep_n in list(redo.items()):
         folder = out / name
@@ -727,19 +876,32 @@ def more_photos(win, args, out, debug_dir):
             m["photos"] = int(keep_n)
             mf.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
         log(f"  {name} 之前補的照片可能抓錯，刪掉重抓")
-    if redo:
-        redo = {}
-    targets = [t for t in targets if t not in notfound] + [t for t in targets if t in notfound]
-    idx_info = folder_index(out)
-    use_fast_lists()
-    gone = set()  # 每日檢查發現已經從記事本刪掉的記事，不用找了
-    daily = out / "_daily" / "state.json"
-    if daily.exists():
+
+    daily = {}
+    daily_file = out / "_daily" / "state.json"
+    if daily_file.exists():
         try:
-            gone = set(json.loads(daily.read_text(encoding="utf-8")).get("gone", []))
+            daily = json.loads(daily_file.read_text(encoding="utf-8"))
         except Exception:
-            pass
-    ok = miss = 0
+            daily = {}
+    gone = set(daily.get("gone", []))  # 每日檢查發現已經從記事本刪掉的記事，不用找了
+    order = []
+    for k in daily.get("order", []):
+        if k not in gone and k not in order:
+            order.append(k)
+    if order:
+        daily["order"] = order
+        pos_of = {k: i for i, k in enumerate(order)}
+        log(f"用每日檢查（{daily.get('lastRun', '?')}）記下的順序估位置，共 {len(order)} 則")
+    else:  # 還沒跑過每日檢查：用資料夾編號估
+        pos_of = {}
+    info = note_index(out, daily if order else {})
+    for name in info:
+        if name not in pos_of and name.isdigit():
+            pos_of[name] = int(name) - 1
+    use_fast_lists()
+
+    todo = []
     for name in targets:
         folder = out / name
         if not folder.exists():
@@ -750,153 +912,228 @@ def more_photos(win, args, out, debug_dir):
         if done_key in meta:
             continue  # 這份清單已經補抓過了
         if name in gone:
-            log(f"– {name}  每日檢查發現這則已經從記事本刪掉，略過")
             continue
-        idx0 = int(name) - 1
-        log(f"… {name} 找第 {idx0 + shift + 1} 則附近")
-        photo_dir = folder / "photos"
-        have = len(list(photo_dir.glob("*.jpg"))) if photo_dir.exists() else 0
+        todo.append(name)
+    todo.sort(key=lambda n: pos_of.get(n, int(n)))
+    log(f"還要補 {len(todo)} 則（已經補過的、記事本刪掉的不算）")
 
-        # 找到同一則。記事本是新的在上面，所以照記事開頭的日期決定往上或往下找；
-        # 同一天的記事再逐則比對地址（門牌數字要一樣）
-        saved_full = saved_head(folder, 12)
-        want_date = note_date(saved_full)
-        expect = idx0 + shift
-        found = None
-        tried = []
-        seen = {}
+    seen = {}  # 第幾則 → 文字（這次執行讀過的）
+
+    def text_at(p):
+        """第 p 則（從 0 算）沒展開時的文字；沒有這則回傳 None"""
+        if p < 0:
+            return None
+        if p not in seen:
+            try:
+                got = read_heads(win, p)
+            except (Stop, pyautogui.FailSafeException):
+                raise
+            except Exception:
+                forget_lists()
+                got = {}
+            if p not in got:  # 可能列表剛重畫，重找一次
+                forget_lists()
+                try:
+                    got = read_heads(win, p)
+                except (Stop, pyautogui.FailSafeException):
+                    raise
+                except Exception:
+                    got = {}
+            for i, t in got.items():
+                seen[i] = t
+            if p not in got:
+                seen[p] = None
+        return seen[p]
+
+    def locate(name, tried):
+        """找 name 現在在第幾則（從 0 算）；找不到回傳 None"""
+        heads = info.get(name) or [(None, None, saved_head(out / name, 12))]
+        want_date = note_date(heads[0][2])
+        home = pos_of.get(name, int(name) - 1)
+        cache = {}
 
         def look(p):
-            """看第 p 則（從 0 算）：(是不是要找的那則, 分數, 它是哪一個資料夾, 文字)"""
-            if p < 0:
+            if p in cache:
+                return cache[p]
+            text = text_at(p)
+            if text is None:
+                tried.append(f"{p + 1}:沒有這則")
+                cache[p] = None
                 return None
-            if p in seen:
-                return seen[p]
+            if not text.strip():
+                tried.append(f"{p + 1}:空白")
+                cache[p] = (False, 0, None, None)
+                return cache[p]
+            match, sc = False, 0
+            for _, d2, head in heads:
+                ok, s2 = same_note(text, head, d2 or want_date)
+                if ok and s2 > sc:
+                    match, sc = True, s2
+            who = identify(text, info, pos_of, p - drift)
+            if who is not None and who != name:
+                match = False  # 比較像別則（同地址不同房間）
+            elif who == name:
+                match = True
+            tried.append(f"{p + 1}:{who or '?'}{' ✓' if match else ''}")
+            cache[p] = (match, sc, who, note_date(text))
+            return cache[p]
+
+        def between(p):
+            """認不出第 p 則，但上下最近認得出來的兩則剛好夾著 name、中間的則數也對得上，日期也對：就是它"""
+            r = look(p)
+            if not r or r[2] is not None or (r[3] and want_date and r[3] != want_date):
+                return False
+            up = next(((a, look(a)[2]) for a in range(p - 1, p - 4, -1) if look(a) and look(a)[2] in pos_of), None)
+            dn = next(((b, look(b)[2]) for b in range(p + 1, p + 4) if look(b) and look(b)[2] in pos_of), None)
+            if not (up and dn):
+                return False
+            (a, ka), (b, kb) = up, dn
+            return pos_of[ka] < home < pos_of[kb] and pos_of[kb] - pos_of[ka] == b - a and a + home - pos_of[ka] == p
+
+        # 雙胞胎：位置附近開頭幾乎一樣的記事（同一間貼兩次、分兩個記事本），只看文字分不出來
+        k0 = addr_key(addr_line(heads[0][2]))
+        twins = {n for n, hs in info.items() if n != name and abs(pos_of.get(n, 10 ** 6) - home) <= 3
+                 and any(h[0] == k0 and (not want_date or not h[1] or h[1] == want_date) and similar(heads[0][2], h[2]) >= 0.9 for h in hs)}
+
+        def settle(q):
+            """有雙胞胎時，用上下最近認得出來的別則記事推算 name 該在哪一格。上下推算的不一樣（中間有一則被刪了）就不猜"""
+            if not twins:
+                return q
+            fam = twins | {name}
+            guesses = []
+            for rng in (range(q - 1, q - 6, -1), range(q + 1, q + 6)):
+                for a in rng:
+                    r = look(a)
+                    if r and r[2] in pos_of and r[2] not in fam:
+                        guesses.append((a + home - pos_of[r[2]], r[2]))
+                        break
+            if not guesses:
+                return q
+            if len(guesses) == 2 and guesses[0][0] != guesses[1][0]:
+                tried.append("同一間貼了兩則、分不出是哪一則")
+                return None
+            e, k = guesses[0]
+            re_ = look(e)
+            if e != q and re_ and (re_[0] or re_[2] in fam):
+                tried.append(f"{e + 1}:用 {k} 推算")
+                return e
+            return q if e == q else None
+
+        p = home + drift
+        for _ in range(8):  # 認出眼前這則是誰，用兩則在順序裡的距離跳過去
+            r = look(p)
+            if r and r[0]:
+                return settle(p)
+            who = r[2] if r else None
+            if who is None or who not in pos_of:
+                who = None
+                for q in (p + 1, p - 1, p + 2, p - 2, p + 3, p - 3):
+                    rq = look(q)
+                    if rq and rq[0]:
+                        return settle(q)
+                    if rq and rq[2] in pos_of:
+                        who, p = rq[2], q
+                        break
+                if who is None:
+                    break
+            nxt = p + home - pos_of[who]
+            if nxt == p or nxt < 0:
+                break
+            p = nxt
+        if between(p):
+            tried.append(f"{p + 1}:夾在中間 ✓")
+            return settle(p)
+        for k in range(1, 31):  # 還是沒有：往上下各找 30 則
+            for q in (p + k, p - k):
+                r = look(q)
+                if r and r[0]:
+                    return settle(q)
+                if r and r[2] is None and between(q):
+                    tried.append(f"{q + 1}:夾在中間 ✓")
+                    return settle(q)
+        return None
+
+    ok = 0
+    rounds = [todo]
+    for rnd, names in enumerate(rounds):
+        for name in names:
+            folder = out / name
+            meta_file = folder / "meta.json"
+            meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+            if done_key in meta:
+                continue
+            log(f"… {name} 找第 {pos_of.get(name, int(name) - 1) + drift + 1} 則附近")
+            photo_dir = folder / "photos"
+            have = len(list(photo_dir.glob("*.jpg"))) if photo_dir.exists() else 0
+            tried = []
+            found = locate(name, tried)
+            if found is None and seen:
+                seen.clear()  # 讀過的可能已經過時（中途有新記事），重讀再找一次
+                forget_lists()
+                found = locate(name, tried)
+            if found is None:
+                if LOG:
+                    with open(LOG, "a", encoding="utf-8") as f:
+                        f.write(f"  {name} 要找的：{saved_head(folder, 12)[:100]!r}\n")
+                if rnd == 0:
+                    notfound.add(name)
+                    save_state()
+                log(f"✗ {name}  在記事本裡找不到同一則（看過 {' '.join(tried[:16])}…）")
+                continue
+            if name in pos_of:
+                drift = found - pos_of[name]
+            notfound.discard(name)
+            save_state()
+            if LOG:
+                with open(LOG, "a", encoding="utf-8") as f:
+                    f.write(f"  {name} 對到的文字：{(seen.get(found) or '')[:100]!r}\n")
             try:
-                text, lst, item = head_text(win, p)
+                _, item = scroll_item_to(win, found, rect(note_list(win))[1] + 8)
+                if item is None:
+                    raise ValueError("沒有這則")
+                # 照片牆在記事裡的位置（沒展開的狀態）
+                l, t, r, b = rect(item)
+                L = rect(note_list(win))
+                if min(b, L[3]) - max(t, L[1]) < 60:
+                    log(f"✗ {name}  捲動後看不到這則，略過")
+                    continue
+                shot = grab(l, max(t, L[1]), r, min(b, L[3]))
+                grid = photo_grid_top(shot, 50)
+                if grid is None:
+                    log(f"✗ {name}  看不到照片，略過")
+                    continue
+                grid += max(t, L[1]) - t
+                got = download_photos(win, found, grid, folder, args.max_photos, debug_dir, skip=have, first_num=have + 1)
             except (Stop, pyautogui.FailSafeException):
                 raise
             except Exception as e:
-                tried.append(f"{p + 1}:錯誤 {type(e).__name__}")
-                seen[p] = None
-                return None
-            if item is None:
-                tried.append(f"{p + 1}:沒有這則")
-                seen[p] = None
-                return None
-            match, sc = same_note(text, saved_head(folder, 12), want_date)
-            who = which_folder(text, idx_info, idx0)  # 一樣像的話算成要找的這則
-            if who is not None and who != name:
-                match = False  # 比較像別的資料夾（同地址不同房間）
-            tried.append(f"{p + 1}:{who or '?'}{' ✓' if match else ''}")
-            seen[p] = (match, sc, who, text)
-            return seen[p]
-
-        # 先認出眼前這則是哪個資料夾，算出位移直接跳過去；最多跳 12 次
-        p = expect
-        for _ in range(12):
-            r = look(p)
-            if r and r[0]:
-                found = p
-                break
-            who = r[2] if r else None
-            if who is None:  # 認不出來（新記事或辨識不好）：看隔壁
-                for q in (p + 1, p - 1, p + 2, p - 2):
-                    rq = look(q)
-                    if rq and rq[0]:
-                        found = q
-                        break
-                    if rq and rq[2]:
-                        who, p = rq[2], q
-                        break
-                if found is not None or who is None:
-                    break
-            nxt = p - (int(who) - 1) + idx0
-            if nxt == p or nxt < 0:
-                break
-            p = expect = nxt
-        if found is None:
-            for k in range(1, 16):  # 還是沒有：往上下各找 15 則
-                for q in (p + k, p - k):
-                    r = look(q)
-                    if r and r[0]:
-                        found = q
-                        break
-                if found is not None:
-                    break
-        if found is not None:
-            # 同一天同地址的記事常常有兩三則（不同房間），看隔壁有沒有更像的
-            cands = [q for q in range(found - 1, found + 2) if (r := look(q)) and r[0]]
-            top = max(round(seen[q][1], 2) for q in cands)
-            cands = [q for q in cands if round(seen[q][1], 2) == top]
-            if len(cands) > 1:  # 開頭一模一樣分不出來：用前後認得出來的記事算它該在哪一格
-                for q in (min(cands) - 1, max(cands) + 1, min(cands) - 2, max(cands) + 2):
-                    r = look(q)
-                    if r and r[2] and r[2] != name:
-                        expect = q - (int(r[2]) - 1) + idx0
-                        break
-            found = min(cands, key=lambda q: abs(q - expect))
-        if found is not None:
-            found = (found, None, 0)
-            if LOG:
-                with open(LOG, "a", encoding="utf-8") as f:
-                    f.write(f"  {name} 對到的文字：{seen[found[0]][3][:100]!r}\n")
-        elif LOG:
-            with open(LOG, "a", encoding="utf-8") as f:
-                f.write(f"  {name} 要找的：{saved_full[:100]!r}\n")
-        if not found:
-            notfound.add(name)
-            save_state()
-            miss += 1
-            log(f"✗ {name}  在記事本裡找不到同一則，略過（看過 {' '.join(tried[:14])}…）")
-            continue
-        idx, _, _ = found
-        shift = idx - idx0
-        notfound.discard(name)
-        save_state()
-        try:
-            _, item = scroll_item_to(win, idx, rect(note_list(win))[1] + 8)
-        except (Stop, pyautogui.FailSafeException):
-            raise
-        except Exception as e:
-            log(f"✗ {name}  捲動出錯（{type(e).__name__}），略過")
-            continue
-
-        # 照片牆在記事裡的位置（沒展開的狀態）
-        l, t, r, b = rect(item)
-        L = rect(note_list(win))
-        if min(b, L[3]) - max(t, L[1]) < 60:
-            log(f"✗ {name}  捲動後看不到這則，略過")
-            continue
-        shot = grab(l, max(t, L[1]), r, min(b, L[3]))
-        grid = photo_grid_top(shot, 50)
-        if grid is None:
-            log(f"✗ {name}  看不到照片，略過")
-            continue
-        grid += max(t, L[1]) - t
-        try:
-            got = download_photos(win, idx, grid, folder, args.max_photos, debug_dir, skip=have, first_num=have + 1)
-        except (Stop, pyautogui.FailSafeException):
-            raise
-        except Exception as e:
-            log(f"   {name}（照片下載出錯：{type(e).__name__}: {e}）")
-            for _ in range(3):
-                if find_save_dialog():
-                    pyautogui.press("esc")
-                    time.sleep(0.4)
-            v = find_viewer()
-            if v:
-                try:
-                    v.close()
-                except Exception:
-                    pass
-            continue
-        meta[done_key] = got
-        meta["photos"] = have + got
-        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-        ok += 1
-        log(f"✓ {name}（現在第 {idx + 1} 則）  原本 {have} 張，補了 {got} 張")
-    log(f"\n補抓完成：{ok} 則，找不到 {miss} 則。")
+                log(f"   {name}（照片下載出錯：{type(e).__name__}: {e}）")
+                for _ in range(3):
+                    if find_save_dialog():
+                        pyautogui.press("esc")
+                        time.sleep(0.4)
+                v = find_viewer()
+                if v:
+                    try:
+                        v.close()
+                    except Exception:
+                        pass
+                forget_lists()
+                continue
+            forget_lists()  # 開過照片檢視器，列表可能重畫
+            meta[done_key] = got
+            meta["photos"] = have + got
+            meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+            ok += 1
+            log(f"✓ {name}（現在第 {found + 1} 則）  原本 {have} 張，補了 {got} 張")
+        if rnd == 0:
+            again = [n for n in todo if n in notfound]
+            if again:
+                log(f"\n再找一次剛剛找不到的 {len(again)} 則")
+                seen.clear()
+                forget_lists()
+                rounds.append(again)
+    log(f"\n補抓完成：{ok} 則，找不到 {len(notfound)} 則。")
     print("下一步：雙擊 6-pack-photos.bat 打包照片，跟 Claude 說一聲。")
     return 0
 
