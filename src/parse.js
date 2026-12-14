@@ -52,6 +52,28 @@ export function money(s) {
 }
 
 // 「7706/季」「3萬/年」換算成每月（四捨五入）；沒寫期間就當每月
+// 管理費：「2400（雙月繳）」「12339（三個月繳一次，4113/月）」「雙月繳約9500，一年繳52463」「7706/季（年繳打9折）」
+// 回傳 { fee: 每月金額, period: 繳法 }。數字後面沒寫單位的，當成每月金額（記事本習慣先寫每月、括號再寫總額）
+export function parseMgmt(text) {
+  const t = String(text || "").replace(/,/g, "");
+  const period = /雙月|兩個月|2\s*個月/.test(t) ? "雙月繳" : /季|三個月|3\s*個月/.test(t) ? "季繳"
+    : /半年|六個月|6\s*個月/.test(t) ? "半年繳" : /年繳|一年|\/\s*年|每年/.test(t) ? "年繳" : "";
+  // 明寫每月多少：「=一個月1468」「4113/月」「每月2200」
+  const perMonth = t.match(/[=＝]\s*(?:一個月|每月|月)\s*(\d+)/) || t.match(/(\d+)\s*元?\s*\/\s*月/) || t.match(/每月\s*(\d+)/);
+  if (perMonth) return { fee: Number(perMonth[1]), period };
+  // 「一年繳52463」→ ÷12（比「雙月繳約9500」準）
+  const year = t.match(/(?:一年|年繳)\D{0,3}(\d{3,})/);
+  if (year && !/\d+\s*元?\s*\/\s*季/.test(t)) return { fee: Math.round(Number(year[1]) / 12), period };
+  // 「雙月繳約9500」「季繳5193」：金額直接寫在繳法後面＝整期的錢
+  const lead = t.match(/(雙月繳?|兩個月繳?|季繳?|半年繳?)\s*(?:約|共|為)?\s*(\d+)/);
+  const first = t.match(/\d+(?:\.\d+)?\s*萬?\s*元?\s*(?:\/\s*(?:月|季|半年|年)|每(?:月|季|年))?/);
+  if (lead && (!first || t.indexOf(lead[2]) <= t.indexOf(first[0]))) {
+    const div = /雙月|兩個月/.test(lead[1]) ? 2 : /季/.test(lead[1]) ? 3 : 6;
+    return { fee: Math.round(Number(lead[2]) / div), period };
+  }
+  return { fee: first ? monthly(first[0]) : "", period };
+}
+
 export function monthly(s) {
   const n = money(s);
   if (n === "") return "";
@@ -220,10 +242,10 @@ export function parseListingText(raw, opts = {}) {
   if (rent) out.rent = money(rent[1]);
 
   // 管理費
-  if (/(含|包)管理費|管理費\s*(含|包含|已含)|免管理費|無管理費/.test(all)) { out.mgmtFee = ""; if (!/無管理費|免管理費/.test(all)) includes.add("管理費"); }
+  if (/(含|包)管理費|管理費\s*(含|包含|已含)|免管理費|無管理費/.test(all)) { out.mgmtFee = ""; out.mgmtPeriod = ""; if (!/無管理費|免管理費/.test(all)) includes.add("管理費"); }
   else {
-    const mg = free.match(/管理費\s*:?\s*(?:有\s*[,，]?\s*)?(\d[\d,]*\s*(?:元)?\s*(?:\/\s*(?:月|季|半年|年))?)/);
-    if (mg) out.mgmtFee = monthly(mg[1]);
+    const mg = free.match(/管理費\s*:?\s*(?:有\s*[,，]?\s*)?(\d[^\n]*)/);
+    if (mg) { const r = parseMgmt(mg[1]); out.mgmtFee = r.fee; out.mgmtPeriod = r.fee ? r.period : ""; }
   }
 
   // 車位（記事本：車位後面括號寫月租＝可不租、另外計費；⚠️ 注意事項裡也可能有）
@@ -342,10 +364,11 @@ export function parseListingText(raw, opts = {}) {
     if (units.length > 1) desc.unshift(`各房租金：${units.map(([u, n]) => `${u} ${n.toLocaleString("en-US")} 元`).join("、")}`);
   }
   if (e.mgmtFee) {
-    if (/含|包|無|免|0/.test(e.mgmtFee) && !/\d{2,}/.test(e.mgmtFee)) { out.mgmtFee = ""; if (/含|包/.test(e.mgmtFee)) includes.add("管理費"); }
+    if (/含|包|無|免|0/.test(e.mgmtFee) && !/\d{2,}/.test(e.mgmtFee)) { out.mgmtFee = ""; out.mgmtPeriod = ""; if (/含|包/.test(e.mgmtFee)) includes.add("管理費"); }
     else {
       const m = e.mgmtFee.match(/\d[\d,.]*\s*萬?\s*元?\s*(?:\/\s*(?:月|季|半年|年)|每(?:月|季|年))?/);
-      out.mgmtFee = m ? monthly(m[0]) : "";
+      const r = parseMgmt(e.mgmtFee);
+      out.mgmtFee = r.fee; out.mgmtPeriod = r.fee ? r.period : "";
       if (m && /季|年/.test(m[0])) desc.push(`管理費：${e.mgmtFee.replace(/^有\s*[,，]?\s*/, "")}`);
     }
   }

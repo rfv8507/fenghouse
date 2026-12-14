@@ -30,6 +30,8 @@
   const parkingExtra = (l) => hasParking(l) && parkingFeeOf(l) > 0;
   const parkingName = (l) => (!hasParking(l) ? "" : l.parking.startsWith("機械式") ? `機械式車位（${l.parking.slice(3)}）` : `${l.parking}車位`);
   const parkingFeeText = (l) => (parkingExtra(l) ? `另租 ${money(parkingFeeOf(l))} 元／月（可不租）` : "含在租金內");
+  // 管理費一律存每月金額；雙月繳、季繳等在後面註明
+  const mgmtText = (l) => `${money(l.mgmtFee)} 元${l.mgmtPeriod ? `（${l.mgmtPeriod}）` : ""}`;
   const total = (l) => num(l.rent) + (num(l.mgmtFee) || 0);
 
   // ---- 聯絡方式（在 config.js 設定） ----
@@ -416,7 +418,7 @@
     .filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join("");
   function priceBlock(l) {
     const parts = [`租金 ${money(l.rent)} 元`];
-    if (num(l.mgmtFee) > 0) parts.push(`管理費 ${money(l.mgmtFee)} 元`);
+    if (num(l.mgmtFee) > 0) parts.push(`管理費 ${mgmtText(l)}`);
     const fee = parts.join("＋") + (num(l.mgmtFee) > 0 ? "" : "（無管理費或已含）");
     return `<p class="price">每月 <b>${money(total(l))}</b> 元</p>
       <p class="fee">${fee}</p>${parkingExtra(l) ? `<p class="fee">車位可另租，每月 ${money(parkingFeeOf(l))} 元</p>` : ""}`;
@@ -872,7 +874,7 @@
     const telBtn = (cls) => (cfg.phone ? `<a class="${cls}" href="${esc(telHref(cfg.phone))}" aria-label="打電話 ${esc(cfg.phone)}">打電話 ${esc(cfg.phone)}</a>` : "");
     const feeRows = [
       ["租金", `${money(l.rent)} 元`],
-      ["管理費", num(l.mgmtFee) > 0 ? `${money(l.mgmtFee)} 元` : "無／已含"],
+      ["管理費", num(l.mgmtFee) > 0 ? `每月 ${mgmtText(l)}` : "無／已含"],
       hasParking(l) ? ["車位費", parkingFeeText(l)] : null,
     ].filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
 
@@ -1004,7 +1006,7 @@
     const rows = [
       ["每月總額", (l) => `${money(total(l))} 元`],
       ["租金", (l) => `${money(l.rent)} 元`],
-      ["管理費", (l) => (num(l.mgmtFee) > 0 ? `${money(l.mgmtFee)} 元` : "無／已含")],
+      ["管理費", (l) => (num(l.mgmtFee) > 0 ? mgmtText(l) : "無／已含")],
       ["區域", (l) => place(l)],
       ["位置", (l) => l.location || "—"],
       ["捷運站", (l) => l.mrt || "—"],

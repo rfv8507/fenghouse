@@ -29,7 +29,7 @@
   function fees(l) {
     const out = [`租金 ${fmt(l.rent)} 元/月`];
     if ((l.includes || []).includes("管理費")) out.push("含管理費");
-    else if (n(l.mgmtFee)) out.push(`管理費 ${fmt(l.mgmtFee)} 元/月`);
+    else if (n(l.mgmtFee)) out.push(`管理費 ${fmt(l.mgmtFee)} 元/月${l.mgmtPeriod ? `（${l.mgmtPeriod}）` : ""}`);
     if (l.parking && l.parking !== "無") out.push(n(l.parkingFee) ? `${l.parking}車位另租 ${fmt(l.parkingFee)} 元/月` : `含${l.parking}車位`);
     const inc = (l.includes || []).filter((x) => x !== "管理費");
     if (inc.length) out.push(`租金含${inc.join("、")}`);

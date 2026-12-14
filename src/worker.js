@@ -10,6 +10,8 @@ const FZ = globalThis.FZMatch;
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
+// 管理費繳法：空白＝月繳。mgmtFee 一律存「換算成每月」的金額，預算篩選才準
+const MGMT_PERIODS = ["", "雙月繳", "季繳", "半年繳", "年繳"];
 const PARKING_TYPES = ["平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"];
 const PUBLIC_STATUS = "上架";
 const SESSION_DAYS = 14;
@@ -18,7 +20,7 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 // 對外公開的欄位（其他欄位如房東電話、內部備註不會出現在網站上）
 const PUBLIC_FIELDS = [
   "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors", "floorText",
-  "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "equipment", "includes",
+  "building", "rooftop", "gender", "rent", "mgmtFee", "mgmtPeriod", "parking", "parkingFee", "features", "equipment", "includes",
   "status", "listedAt", "photos", "location", "description",
 ];
 // 地址只給後台看：網站上的標題、位置、介紹都不出現路名和門牌
@@ -115,6 +117,7 @@ function clean(input) {
     floorText: s(input.floorText).slice(0, 20),
     // 樓層比總樓層高＝頂樓加蓋
     rooftop: !!input.rooftop || (Number(input.floor) > 0 && Number(input.totalFloors) > 0 && Number(input.floor) > Number(input.totalFloors)), gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
+    mgmtPeriod: n(input.mgmtFee) && MGMT_PERIODS.includes(s(input.mgmtPeriod)) ? s(input.mgmtPeriod) : "",
     parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
     parkingFee: PARKING_TYPES.includes(s(input.parking)) ? n(input.parkingFee) : "",
     features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),
