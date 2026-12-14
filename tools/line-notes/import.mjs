@@ -4,7 +4,7 @@
 //   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
 //   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
-//   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）和統一格式的介紹，不會新增
+//   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）、統一格式的介紹，後台地址補到幾號幾樓之幾，不會新增
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
 //
 // 選項：
@@ -94,6 +94,7 @@ function build(note) {
   const data = {
     ...fields,
     title: titleOf(fields, note.text, place),
+    address: fullAddressOf(note.text) || fields.address || "",   // 後台用完整地址（幾號幾樓之幾）；網站上不公開
     description: cleanDescription(descriptionOf(note.text, fields, matchLandmarks)),   // 統一格式：物件特色：A｜B｜C、生活機能、交通、坪數…
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
@@ -117,6 +118,13 @@ function build(note) {
 const PRIVATE_LINE = /帶看|看屋方式|鑰匙|密碼|門禁|磁扣|感應扣|屋主|房東|代管|聯絡|電話|手機|有\s*[|lI1]?\s*ine|\bline\b|有[賴鱉瀨]|先生|小姐|太太|女士|開發\s*[:：]|東服|紅包|底價|同業|同行|0\d{1,2}[-\s)]?\d{3,4}[-\s]?\d{3,4}|09\d{2}[-\s]?\d{3}[-\s]?\d{3}|\d{9,11}/i;
 function cleanDescription(desc) {
   return String(desc || "").split("\n").filter((l) => !PRIVATE_LINE.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// 後台地址：記事「地址：」那一行整行照抄（含門牌、樓層、之幾），只統一「臺中市」→「台中市」、多餘空白
+// address 不在網站公開欄位裡（worker.js PUBLIC_FIELDS），只有後台看得到
+function fullAddressOf(text) {
+  const m = String(text).match(/^\s*地址\s*[:：]\s*(.+)$/m);
+  return m ? m[1].trim().replace(/^臺中/, "台中").replace(/\s{2,}/g, " ") : "";
 }
 
 // 標題：記事裡明寫「標題：」而且不是地址就照用；其他用社區名稱／最近地標／優點（place.mjs）
@@ -392,13 +400,20 @@ async function fixPlace(items, state) {
     const auto = isAutoDescription(cur.description, it.note.text);
     const next = { ...cur, community: it.data.community, location: it.data.location, description: auto ? it.data.description : cleanDescription(cur.description), ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
     if (!auto && cur.description !== it.data.description) keptList.push(`${st.id} 介紹（後台改過，沒換成統一格式）`);
+    // 地址：之前匯入時只到路名的，換成記事上的完整地址；後台手動改過的不動
+    const legacyAddr = String(old.address || "").replace(/\s/g, "");
+    const curAddr = String(cur.address || "").replace(/\s/g, "");
+    if (it.data.address && curAddr !== it.data.address.replace(/\s/g, "")) {
+      if (!curAddr || curAddr === legacyAddr || it.data.address.replace(/\s/g, "").startsWith(curAddr)) next.address = it.data.address;
+      else keptList.push(`${st.id} 地址「${cur.address}」（後台改過，沒動；記事上是「${it.data.address}」）`);
+    }
     const t = cur.title || "";
     if (t !== it.data.title) {
       if (t === old.title || ADDRESSY.test(t) || !t) next.title = it.data.title;
       else keptList.push(`${st.id} 標題「${t}」（後台改過，沒動；建議改成「${it.data.title}」）`);
     }
     if (!auto && next.description !== (cur.description || "")) console.log(`  🔒 ${st.id} 介紹拿掉內部資訊：${(cur.description || "").split("\n").filter((l) => PRIVATE_LINE.test(l)).length} 行`);
-    if (["title", "community", "location", "floor", "totalFloors", "floorText", "rooftop", "description"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
+    if (["title", "address", "community", "location", "floor", "totalFloors", "floorText", "rooftop", "description"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
     await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
     changed++;
     const floorTxt = next.floorText || next.floor ? `　｜　樓層：${next.floorText || next.floor}／${next.totalFloors || "?"}${next.rooftop ? "（頂加）" : ""}` : "";
