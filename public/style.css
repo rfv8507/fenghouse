@@ -107,6 +107,11 @@ main { padding-bottom: 64px; }
 .photo { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r); overflow: hidden; background: #ebe9e2; }
 .photo > a { display: grid; place-items: center; width: 100%; height: 100%; }
 .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-n {
+  position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  background: rgba(34, 39, 36, .72); color: var(--white); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.photo-n svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .no-photo { color: var(--stone); font-size: 14px; }
 .fav {
   position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0;
@@ -196,6 +201,7 @@ main { padding-bottom: 64px; }
 .fee-actions { display: flex; gap: 8px; margin-top: 12px; }
 .fee-actions .cmp-btn { flex: 1; height: 44px; }
 .fav-inline { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); display: grid; place-items: center; cursor: pointer; }
+.fee-more { display: flex; justify-content: center; gap: 20px; margin-top: 14px; }
 .fee-card .code { margin-top: 14px; font-size: 13px; color: var(--stone); text-align: center; }
 .mobile-cta { display: none; }
 
@@ -465,3 +471,13 @@ body.has-tray main { padding-bottom: 120px; }
 .pg-jump button { height: 44px; padding: 0 14px; border: 1px solid var(--pine); border-radius: var(--r); background: var(--white); color: var(--pine); font-size: 15px; cursor: pointer; }
 .pg-jump button:hover { background: var(--ok-bg); }
 @media (max-width: 680px) { .pager:not(:empty) { flex-wrap: wrap; } .pg-jump { flex-basis: 100%; justify-content: center; margin: 6px 0 0; } .pg-jump input, .pg-jump button { height: 40px; } }
+
+/* 收藏頁：一次用 LINE 詢問 */
+.ask-saved { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--r); background: var(--white); }
+.ask-saved[hidden] { display: none; }
+.ask-saved p { margin: 0; color: var(--stone); }
+.ask-saved strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 2px; }
+.ask-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.ask-actions .btn-line { margin: 0; height: 48px; padding: 0 22px; font-size: 17px; }
+.ask-actions .btn-outline { height: 48px; padding: 0 20px; font-size: 16px; background: var(--white); cursor: pointer; }
+@media (max-width: 640px) { .ask-actions, .ask-actions > * { flex: 1 1 100%; } }

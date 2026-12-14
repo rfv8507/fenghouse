@@ -48,6 +48,42 @@
     ? `<figure class="line-qr"><img src="${esc(cfg.lineQr)}" alt="官方 LINE 加好友 QR code" width="132" height="132"><figcaption>用手機掃描<br>加官方 LINE</figcaption></figure>`
     : "");
   const lineAddBtn = () => (cfg.lineContactUrl ? `<a class="btn-line-add" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">加官方 LINE 好友</a>` : "");
+  // ---- 複製文字、詢問訊息（複製後開官方 LINE，到聊天室貼上就能送出） ----
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    ta.remove();
+    return ok;
+  }
+  const listingUrl = (l) => `${location.origin}${location.pathname}#/${encodeURIComponent(l.id)}`;
+  const askLine = (l) => `・${l.id}　${l.title}（${place(l)}，每月 ${money(total(l))} 元）\n  ${listingUrl(l)}`;
+  const askOne = (l) => `你好，我想詢問這間：\n${askLine(l)}\n請問還可以租嗎？方便約看房的時間是：`;
+  const askMany = (items) => `你好，我想一起詢問這 ${items.length} 間：\n${items.map(askLine).join("\n")}\n請問還可以租嗎？方便約看房的時間是：`;
+  // 點「LINE 詢問」：先複製訊息，連結本身會打開官方 LINE
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ask], [data-share]");
+    if (!b) return;
+    const isLink = b.tagName === "A";
+    if (!isLink) e.preventDefault();
+    if (b.dataset.share) {
+      const l = listings.find((x) => x.id === b.dataset.share);
+      if (!l) return;
+      const data = { title: `${l.title}｜豐找房`, text: `${l.title}（${place(l)}，每月 ${money(total(l))} 元）`, url: listingUrl(l) };
+      if (navigator.share && device === "mobile") { try { await navigator.share(data); return; } catch (err) { if (err && err.name === "AbortError") return; } }
+      flash((await copyText(`${data.text}\n${data.url}`)) ? "連結已複製，可以貼給朋友" : "複製沒有成功，請長按網址列複製");
+      return;
+    }
+    const ids = b.dataset.ask === "saved" ? [...saved] : [b.dataset.ask];
+    const items = ids.map((id) => listings.find((x) => x.id === id)).filter(Boolean);
+    if (!items.length) return;
+    const ok = await copyText(items.length === 1 && b.dataset.ask !== "saved" ? askOne(items[0]) : askMany(items));
+    flash(ok ? (isLink ? "詢問訊息已複製，到 LINE 聊天室貼上送出就好" : "詢問訊息已複製") : "複製沒有成功，請直接告訴我們物件編號");
+  });
+
   function renderContact() {
     const sn = $("[data-service-note]");
     if (sn) { sn.textContent = cfg.serviceNote || ""; sn.hidden = !cfg.serviceNote; }
@@ -414,6 +450,7 @@
       <div class="photo">
         <a href="${href}" tabindex="-1" aria-hidden="true">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : `<span class="no-photo">照片準備中</span>`}</a>
         ${favBtn(l)}
+        ${(l.photos || []).length > 1 ? `<span class="photo-n" aria-label="共 ${l.photos.length} 張照片"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="17" height="13" rx="2"/><circle cx="12" cy="13" r="3.4"/><path d="M8.5 6.5 10 4h4l1.5 2.5"/></svg>${l.photos.length}</span>` : ""}
       </div>
       <h3 class="card-title"><a href="${href}">${esc(l.title)}</a></h3>
       ${priceBlock(l)}
@@ -471,6 +508,11 @@
     page = Math.min(Math.max(1, page), pages);
     const shown = items.slice((page - 1) * PER_PAGE, page * PER_PAGE);
     $("#pager").innerHTML = pagerHtml(pages);
+    const savedLive = onlySaved ? listings.filter((l) => saved.has(l.id)) : [];
+    $("#ask-saved").hidden = !savedLive.length;
+    if (savedLive.length) $("#ask-saved").innerHTML = `<p><strong>收藏了 ${savedLive.length} 間</strong>不用一間一間問，按一下就把全部物件編號整理成一則訊息。</p>
+      <div class="ask-actions">${cfg.lineContactUrl ? `<a class="btn-line" data-ask="saved" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">複製訊息並開啟 LINE</a>` : ""}
+      <button type="button" class="btn-outline" data-ask="saved">只複製訊息</button></div>`;
     if (pages > 1) $("#count").textContent = `${items.length} 間，第 ${page}／${pages} 頁`;
     grid.innerHTML = items.length ? shown.map(card).join("") : onlySaved
       ? `<div class="empty-state"><strong>還沒有收藏的物件</strong>在物件照片右上角按愛心，就會收進這裡。<a href="#/">去看物件</a></div>`
@@ -669,7 +711,7 @@
     const fact = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "");
     const list = (title, arr) => (arr && arr.length ? `<section class="d-sec"><h2>${title}</h2><ul class="checks">${arr.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : "");
     const lineBtn = (cls) => cfg.lineContactUrl
-      ? `<a class="${cls}" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">LINE 預約帶看</a>`
+      ? `<a class="${cls}" data-ask="${esc(l.id)}" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">LINE 預約帶看</a>`
       : `<span class="${cls} off" aria-disabled="true">LINE 預約帶看（即將開放）</span>`;
     const telBtn = (cls) => (cfg.phone ? `<a class="${cls}" href="${esc(telHref(cfg.phone))}" aria-label="打電話 ${esc(cfg.phone)}">打電話 ${esc(cfg.phone)}</a>` : "");
     const feeRows = [
@@ -705,6 +747,7 @@
           ${lineBtn("btn-line")}
           ${telBtn("btn-tel")}
           <div class="fee-actions">${favBtn(l, "fav-inline")}${cmpBtn(l, "cmp-btn cmp-link")}</div>
+          <div class="fee-more"><button type="button" class="text-btn" data-ask="${esc(l.id)}">複製詢問訊息</button><button type="button" class="text-btn" data-share="${esc(l.id)}">分享這間</button></div>
           <p class="code">物件編號 ${esc(l.id)}</p>
         </aside>
       </div>
