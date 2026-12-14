@@ -164,7 +164,7 @@
         { v: "f", label: "女生可租", test: (l) => !l.gender || l.gender !== "限男" },
       ] },
     { key: "feat", label: "特色", kind: "multi", field: "features",
-      options: ["可養貓", "可養寵物", "可開伙", "有電梯", "有陽台", "近捷運", "近公車", "高樓層", "可短租", "可申請租補", "可入籍", "免服務費"] },
+      options: ["可養貓", "可養寵物", "可開伙", "有電梯", "有陽台", "近捷運", "近公車", "高樓層", "可短租", "可申請租補", "可入籍"] },
     { key: "equip", label: "設備", kind: "multi", field: "equipment",
       options: ["冷氣", "洗衣機", "冰箱", "熱水器", "天然瓦斯", "網路", "床", "衣櫃", "沙發", "第四台", "電視", "桌椅"] },
     { key: "incl", label: "租金包含", kind: "multi", field: "includes",
