@@ -300,3 +300,16 @@ body:has(.writer[open]) { overflow: hidden; }
   #wr-text { min-height: 58dvh; }
   .ed-head { flex-wrap: wrap; row-gap: 6px; }
 }
+
+/* Threads 每日行銷 */
+.th-switch { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.th-plan { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.th-plan li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.th-plan .th-time { font-variant-numeric: tabular-nums; color: var(--stone); min-width: 3.2em; }
+.th-plan .th-t { flex: 1; min-width: 160px; }
+.th-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 0; }
+.th-cfg input[type=number] { width: 5.5em; }
+.th-cfg .check-line { flex-direction: row; align-items: center; }
+.th-h { font-size: 15px; margin: 16px 0 4px; }
+.th-steps { font-size: 13px; color: var(--stone); padding-left: 1.4em; line-height: 1.7; }
+.th-log { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; display: grid; gap: 4px; }
