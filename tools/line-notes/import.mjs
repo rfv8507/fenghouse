@@ -5,7 +5,7 @@
 //   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
-//   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有），不會新增
+//   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
 //
 // 選項：
 //   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
@@ -28,6 +28,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
 const { placeOf, floorInfo } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
 const { equipmentOf } = await import(pathToFileURL(path.join(HERE, "equip.mjs")).href);
+const { parkingOf } = await import(pathToFileURL(path.join(HERE, "parking.mjs")).href);
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 const args = process.argv.slice(2);
@@ -95,6 +96,7 @@ function build(note) {
     description: cleanDescription(fields.description),
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
+    ...(parkingOf(note.text) || {}),                       // 車位類型和另租月費（認得截圖辨識的錯字）
     features: fields.features || [], pending: fields.pending || [], equipment: equipmentOf(note.text) ?? fields.equipment ?? [], includes: fields.includes || [],
     note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
     photos: [],
@@ -375,7 +377,7 @@ async function fixPlace(items, state) {
   console.log(`\n改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到（可能已刪除）` : ""}。到網站看看：${SITE}\n`);
 }
 
-// 已上傳的物件：附加設備照記事重新判斷（全勾＝591 的設備全都有，「除…」寫到的沒有）。其他欄位不動。
+// 已上傳的物件：附加設備照記事重新判斷（全勾＝591 的設備全都有，「除…」寫到的沒有），車位類型和另租月費也重新判斷。其他欄位不動。
 async function fixEquipment(items, state) {
   const cookie = await login();
   const all = (await api(cookie, "GET", "listings")).listings;
@@ -389,14 +391,26 @@ async function fixEquipment(items, state) {
     const cur = byId.get(st.id);
     if (!cur) continue;
     const eq = equipmentOf(it.note.text);
-    if (eq === null) { unknown++; continue; }     // 記事沒寫附加設備、或寫待確認：不動
+    const pk = parkingOf(it.note.text);
+    if (eq === null && pk === null) { unknown++; continue; }     // 記事沒寫、或寫待確認：不動
+    const next = { ...cur };
+    const msg = [];
     const before = cur.equipment || [];
-    if (eq.length === before.length && eq.every((x) => before.includes(x))) { same++; continue; }
-    await api(cookie, "PUT", `listings/${st.id}`, { ...cur, equipment: eq, status: cur.status });
+    if (eq !== null && !(eq.length === before.length && eq.every((x) => before.includes(x)))) {
+      next.equipment = eq;
+      msg.push(`設備 ${before.join("、") || "（無）"} → ${eq.join("、") || "（無）"}`);
+    }
+    const park = (p, f) => (p ? `${p}${Number(f) > 0 ? `，另租 ${f}/月` : "，含租金"}` : "沒有車位");
+    if (pk !== null && (pk.parking !== (cur.parking || "") || String(pk.parkingFee || "") !== String(cur.parkingFee || ""))) {
+      next.parking = pk.parking; next.parkingFee = pk.parkingFee;
+      msg.push(`車位 ${park(cur.parking, cur.parkingFee)} → ${park(pk.parking, pk.parkingFee)}`);
+    }
+    if (!msg.length) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
     changed++;
-    console.log(`🔧 ${st.id}  ${cur.title}：${before.join("、") || "（無）"}  →  ${eq.join("、") || "（無）"}`);
+    console.log(`🔧 ${st.id}  ${cur.title}：${msg.join("；")}`);
   }
-  console.log(`\n改了 ${changed} 間，${same} 間本來就對，${unknown} 間記事沒寫附加設備或待確認（沒動）。到網站看看：${SITE}\n`);
+  console.log(`\n改了 ${changed} 間，${same} 間本來就對，${unknown} 間記事沒寫設備和車位、或待確認（沒動）。到網站看看：${SITE}\n`);
 }
 
 function report(created, photos) {
