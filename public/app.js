@@ -2,8 +2,8 @@
   const cfg = window.SITE_CONFIG || {};
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view"), account: $("#account-view"), privacy: $("#privacy-view") };
-  const PAGES = ["saved", "compare", "consult", "account", "privacy"];
+  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view"), account: $("#account-view"), privacy: $("#privacy-view"), subsidy: $("#subsidy-view") };
+  const PAGES = ["saved", "compare", "consult", "account", "privacy", "subsidy"];
 
   // ---- 重新整理＝全部重來：回到最上面、清掉篩選條件（分享出去的連結第一次打開時仍保留條件） ----
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -48,6 +48,42 @@
     ? `<figure class="line-qr"><img src="${esc(cfg.lineQr)}" alt="官方 LINE 加好友 QR code" width="132" height="132"><figcaption>用手機掃描<br>加官方 LINE</figcaption></figure>`
     : "");
   const lineAddBtn = () => (cfg.lineContactUrl ? `<a class="btn-line-add" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">加官方 LINE 好友</a>` : "");
+  // ---- 複製文字、詢問訊息（複製後開官方 LINE，到聊天室貼上就能送出） ----
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    ta.remove();
+    return ok;
+  }
+  const listingUrl = (l) => `${location.origin}${location.pathname}#/${encodeURIComponent(l.id)}`;
+  const askLine = (l) => `・${l.id}　${l.title}（${place(l)}，每月 ${money(total(l))} 元）\n  ${listingUrl(l)}`;
+  const askOne = (l) => `你好，我想詢問這間：\n${askLine(l)}\n請問還可以租嗎？方便約看房的時間是：`;
+  const askMany = (items) => `你好，我想一起詢問這 ${items.length} 間：\n${items.map(askLine).join("\n")}\n請問還可以租嗎？方便約看房的時間是：`;
+  // 點「LINE 詢問」：先複製訊息，連結本身會打開官方 LINE
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ask], [data-share]");
+    if (!b) return;
+    const isLink = b.tagName === "A";
+    if (!isLink) e.preventDefault();
+    if (b.dataset.share) {
+      const l = listings.find((x) => x.id === b.dataset.share);
+      if (!l) return;
+      const data = { title: `${l.title}｜豐找房`, text: `${l.title}（${place(l)}，每月 ${money(total(l))} 元）`, url: listingUrl(l) };
+      if (navigator.share && device === "mobile") { try { await navigator.share(data); return; } catch (err) { if (err && err.name === "AbortError") return; } }
+      flash((await copyText(`${data.text}\n${data.url}`)) ? "連結已複製，可以貼給朋友" : "複製沒有成功，請長按網址列複製");
+      return;
+    }
+    const ids = b.dataset.ask === "saved" ? [...saved] : [b.dataset.ask];
+    const items = ids.map((id) => listings.find((x) => x.id === id)).filter(Boolean);
+    if (!items.length) return;
+    const ok = await copyText(items.length === 1 && b.dataset.ask !== "saved" ? askOne(items[0]) : askMany(items));
+    flash(ok ? (isLink ? "詢問訊息已複製，到 LINE 聊天室貼上送出就好" : "詢問訊息已複製") : "複製沒有成功，請直接告訴我們物件編號");
+  });
+
   function renderContact() {
     const sn = $("[data-service-note]");
     if (sn) { sn.textContent = cfg.serviceNote || ""; sn.hidden = !cfg.serviceNote; }
@@ -134,10 +170,11 @@
     { key: "norooftop", label: "其他", kind: "multi", special: true, options: ["排除頂樓加蓋"] },
   ];
   const state = {};
-  const resetState = (list) => list.forEach((f) => (state[f.key] = f.kind === "multi" ? new Set() : ""));
+  // 行政區可複選：state.district 是一組行政區，任一符合就算
+  const resetState = (list) => { list.forEach((f) => (state[f.key] = f.kind === "multi" ? new Set() : "")); state.district = new Set(); };
   resetState(FILTERS);
   let rentMin = "", rentMax = "";
-  const AREA_FIELDS = ["city", "district", "mrt"];
+  const AREA_FIELDS = ["city", "mrt"];
 
   // ---- 載入 ----
   async function load() {
@@ -172,9 +209,18 @@
     values.forEach((v) => { const o = document.createElement("option"); o.value = o.textContent = v; sel.appendChild(o); });
     if (values.includes(keep)) sel.value = keep;
   }
+  // 行政區按台中常用順序排（市區在前），其他縣市的排後面
+  const DISTRICT_ORDER = ["西屯區", "北屯區", "南屯區", "西區", "北區", "中區", "南區", "東區", "大里區", "太平區", "烏日區", "霧峰區", "潭子區", "大雅區", "豐原區", "后里區", "神岡區", "石岡區", "東勢區", "新社區", "清水區", "沙鹿區", "梧棲區", "大甲區", "外埔區", "大安區", "大肚區", "龍井區", "和平區"];
   function refreshDistricts() {
     const c = form.city.value;
-    fillSelect(form.district, uniq(listings.filter((l) => !c || l.city === c).map((l) => l.district)), form.district.value);
+    const inCity = listings.filter((l) => !c || l.city === c);
+    const rank = (d) => { const i = DISTRICT_ORDER.indexOf(d); return i < 0 ? 999 : i; };
+    const names = uniq(inCity.map((l) => l.district)).sort((a, b) => rank(a) - rank(b));
+    [...state.district].forEach((d) => names.includes(d) || state.district.delete(d));
+    const n = (d) => inCity.filter((l) => l.district === d).length;
+    $("#district-chips").innerHTML = names.length
+      ? names.map((d) => `<button type="button" class="chip" data-key="district" data-v="${esc(d)}" aria-pressed="${state.district.has(d)}">${esc(d)}<span class="chip-n">${n(d)}</span></button>`).join("")
+      : `<span class="panel-note">沒有物件</span>`;
   }
 
   function chips(f) {
@@ -216,7 +262,7 @@
       // 條件按鈕
       const chip = e.target.closest(".chip");
       if (chip) {
-        const f = FILTERS.find((x) => x.key === chip.dataset.key);
+        const f = FILTERS.find((x) => x.key === chip.dataset.key) || { kind: "multi", key: chip.dataset.key };
         const v = chip.dataset.v;
         if (f.kind === "multi") state[f.key].has(v) ? state[f.key].delete(v) : state[f.key].add(v);
         else {
@@ -291,6 +337,7 @@
   function writeUrl() {
     const p = new URLSearchParams();
     ["q", ...AREA_FIELDS, "sort"].forEach((k) => form[k].value && !(k === "sort" && form[k].value === "new") && p.set(k, form[k].value));
+    if (state.district.size) p.set("district", [...state.district].join(","));
     FILTERS.forEach((f) => {
       const s = state[f.key];
       if (s instanceof Set ? s.size : s) p.set(f.key, s instanceof Set ? [...s].join(",") : s);
@@ -303,7 +350,8 @@
   function readUrl() {
     const p = new URLSearchParams(location.search);
     if (p.get("city")) { form.city.value = p.get("city"); refreshDistricts(); }
-    ["q", "district", "mrt", "sort"].forEach((k) => p.get(k) && (form[k].value = p.get(k)));
+    ["q", "mrt", "sort"].forEach((k) => p.get(k) && (form[k].value = p.get(k)));
+    if (p.get("district")) { state.district = new Set(p.get("district").split(",")); refreshDistricts(); }
     FILTERS.forEach((f) => { const v = p.get(f.key); if (v) state[f.key] = f.kind === "multi" ? new Set(v.split(",")) : v; });
     rentMin = p.get("rmin") || ""; rentMax = p.get("rmax") || "";
     syncRangeInputs();
@@ -314,6 +362,7 @@
     const q = form.q.value.trim().toLowerCase();
     if (q && ![l.id, l.title, l.city, l.district, l.location, l.mrt, l.layout, l.type].join(" ").toLowerCase().includes(q)) return false;
     for (const k of AREA_FIELDS) if (form[k].value && l[k] !== form[k].value) return false;
+    if (state.district.size && !state.district.has(l.district)) return false;
     const t = total(l);
     if (rentMin && !(t >= Number(rentMin))) return false;
     if (rentMax && !(t <= Number(rentMax))) return false;
@@ -384,7 +433,9 @@
       b.setAttribute("aria-pressed", String(on));
     });
     const setBtn = (sel, label, text) => { const b = $(sel); b.textContent = text || label; b.classList.toggle("on", !!text); };
-    setBtn('.pop[data-pop="area"] > .pop-btn', "區域", form.district.value || form.mrt.value || (form.city.closest(".field").hidden ? "" : form.city.value));
+    const ds = [...state.district];
+    const distText = ds.length > 1 ? `${ds[0]}等 ${ds.length} 區` : ds[0] || "";
+    setBtn('.pop[data-pop="area"] > .pop-btn', "區域", distText || form.mrt.value || (form.city.closest(".field").hidden ? "" : form.city.value));
     FILTERS.filter((f) => f.main).forEach((f) => {
       let text = "";
       if (f.key === "rent" && (rentMin || rentMax)) text = `${rentMin ? money(rentMin) : 0}–${rentMax ? money(rentMax) : "不限"} 元`;
@@ -398,6 +449,7 @@
     const tags = [];
     const add = (key, label) => tags.push(`<button type="button" class="active-tag" data-clear="${esc(key)}" aria-label="移除條件 ${esc(label)}">${esc(label)}<span aria-hidden="true">×</span></button>`);
     ["q", ...AREA_FIELDS].forEach((k) => form[k].value && !(k === "city" && form.city.closest(".field").hidden) && add(k, form[k].value));
+    state.district.forEach((d) => add(`district|${d}`, d));
     if (rentMin || rentMax) add("rentRange", `月付 ${rentMin || 0}–${rentMax || "不限"} 元`);
     FILTERS.forEach((f) => {
       const s = state[f.key];
@@ -414,9 +466,11 @@
       <div class="photo">
         <a href="${href}" tabindex="-1" aria-hidden="true">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : `<span class="no-photo">照片準備中</span>`}</a>
         ${favBtn(l)}
+        ${(l.photos || []).length > 1 ? `<span class="photo-n" aria-label="共 ${l.photos.length} 張照片"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="17" height="13" rx="2"/><circle cx="12" cy="13" r="3.4"/><path d="M8.5 6.5 10 4h4l1.5 2.5"/></svg>${l.photos.length}</span>` : ""}
       </div>
       <h3 class="card-title"><a href="${href}">${esc(l.title)}</a></h3>
       ${priceBlock(l)}
+      ${subsidyLine(l)}
       <p class="spec">${specLine(l)}</p>
       ${conds(l, 3)}
       <div class="card-foot">${cmpBtn(l)}</div>
@@ -471,6 +525,11 @@
     page = Math.min(Math.max(1, page), pages);
     const shown = items.slice((page - 1) * PER_PAGE, page * PER_PAGE);
     $("#pager").innerHTML = pagerHtml(pages);
+    const savedLive = onlySaved ? listings.filter((l) => saved.has(l.id)) : [];
+    $("#ask-saved").hidden = !savedLive.length;
+    if (savedLive.length) $("#ask-saved").innerHTML = `<p><strong>收藏了 ${savedLive.length} 間</strong>不用一間一間問，按一下就把全部物件編號整理成一則訊息。</p>
+      <div class="ask-actions">${cfg.lineContactUrl ? `<a class="btn-line" data-ask="saved" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">複製訊息並開啟 LINE</a>` : ""}
+      <button type="button" class="btn-outline" data-ask="saved">只複製訊息</button></div>`;
     if (pages > 1) $("#count").textContent = `${items.length} 間，第 ${page}／${pages} 頁`;
     grid.innerHTML = items.length ? shown.map(card).join("") : onlySaved
       ? `<div class="empty-state"><strong>還沒有收藏的物件</strong>在物件照片右上角按愛心，就會收進這裡。<a href="#/">去看物件</a></div>`
@@ -653,6 +712,145 @@
     setTimeout(() => t.remove(), 2600);
   }
 
+  // ---- 租屋補貼（300 億中央擴大租金補貼）：快篩＋試算。設定存在這台裝置，之後可租補的物件會顯示扣掉租補後的月付 ----
+  // 金額與倍數依內政部 115、116 年公告；實際資格與金額以政府審核為準
+  const SUB = {
+    metro: ["中區", "北區", "北屯區", "西區", "西屯區", "東區", "南區", "南屯區", "大里區", "大雅區", "潭子區", "龍井區", "豐原區", "大甲區", "太平區", "沙鹿區", "烏日區"],
+    table: { metro: [5000, 4000, 2400], outer: [3600, 3200, 2000] },
+    rentCap: 45000,
+    levels: [
+      ["1", "第一級：家裡 2 人以上是低收入戶，或 3 人以上是中低收入戶"],
+      ["2", "第二級：一般家庭（新婚、有小孩也算這級）"],
+      ["3", "第三級：自己一個人住、未滿 40 歲、沒有弱勢身分"],
+    ],
+    bonus: [
+      ["1", "沒有加碼"],
+      ["1.2", "單身青年（18–39 歲）×1.2"],
+      ["1.3", "新婚，2025 年底前登記結婚 ×1.3"],
+      ["1.5", "新婚，2026 年起登記結婚 ×1.5"],
+      ["1.4", "有 1 個未成年子女（含懷孕中）×1.4"],
+      ["1.6", "有 2 個未成年子女 ×1.6"],
+      ["1.8", "有 3 個未成年子女 ×1.8"],
+      ["2", "有 1 個 2026 年起出生的孩子 ×2"],
+      ["2.5", "有 2 個 2026 年起出生的孩子 ×2.5"],
+      ["3", "有 3 個 2026 年起出生的孩子 ×3"],
+      ["1.4e", "低收入戶或中低收入戶 ×1.4"],
+      ["1.2s", "身心障礙、原住民、65 歲以上等社會弱勢 ×1.2"],
+    ],
+  };
+  const subArea = (district) => (district && !SUB.metro.includes(district) ? "outer" : "metro");
+  const subMult = (b) => parseFloat(b) || 1;
+  let subPrefs = (() => { try { return JSON.parse(localStorage.getItem("fzf-subsidy")) || null; } catch { return null; } })();
+  const canSubsidy = (l) => (l.features || []).includes("可申請租補");
+  // 每月可領：級距上限 × 加碼倍數，不超過租金；租金超過上限就不能領
+  function subsidyOf(rent, district, prefs = subPrefs) {
+    rent = num(rent);
+    if (!prefs || !Number.isFinite(rent) || rent <= 0 || rent > SUB.rentCap) return 0;
+    const base = SUB.table[subArea(district)][Number(prefs.level) - 1] || 0;
+    return Math.min(Math.round(base * subMult(prefs.bonus)), rent);
+  }
+  const subsidyLine = (l, cls = "sub-line") => {
+    if (!canSubsidy(l) || !subPrefs) return "";
+    const s = subsidyOf(l.rent, l.district);
+    return s ? `<p class="${cls}">扣掉租補，每月約付 <b>${money(total(l) - s)}</b> 元<span>（租補約 ${money(s)} 元）</span></p>` : "";
+  };
+
+  function renderSubsidy() {
+    document.title = "租補試算｜豐找房";
+    const from = new URLSearchParams(location.hash.split("?")[1] || "").get("id");
+    const l = from && listings.find((x) => x.id === from);
+    const p = subPrefs || { level: "2", bonus: "1" };
+    const opts = (list, v) => list.map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${esc(t)}</option>`).join("");
+    const districts = [...SUB.metro, "東勢區", "神岡區", "大安區", "大肚區", "外埔區", "石岡區", "后里區", "和平區", "梧棲區", "清水區", "新社區", "霧峰區"];
+    views.subsidy.innerHTML = `${l ? `<a class="back" href="#/${encodeURIComponent(l.id)}">← 回到「${esc(l.title)}」</a>` : ""}
+      <h1 class="page-title">租屋補貼試算</h1>
+      <p class="sub-lead">政府的「300 億元中央擴大租金補貼」：年滿 18 歲、家裡沒有自己的房子、收入在門檻內就能申請，<strong>不需要房東同意</strong>，全年都可以線上申請。先在這裡看看自己大概能不能領、每個月能領多少。</p>
+
+      <section class="sub-box">
+        <h2>1. 先看能不能領</h2>
+        <form id="sub-check" class="sub-form">
+          <label class="field"><span>你的年齡</span><select name="age"><option value="">請選擇</option><option value="u18">未滿 18 歲</option><option value="ok">18 歲以上</option></select></label>
+          <label class="field"><span>你、配偶或未成年子女名下有房子嗎</span><select name="house"><option value="">請選擇</option><option value="no">沒有</option><option value="yes">有</option></select></label>
+          <label class="field"><span>家裡每人每月平均收入大約</span><select name="income"><option value="">請選擇</option><option value="low">4.8 萬以下</option><option value="mid">4.8 萬 – 5.6 萬</option><option value="high">5.6 萬以上</option><option value="unk">不清楚</option></select></label>
+          <label class="field"><span>你是新婚（2 年內）、有未成年子女或懷孕中嗎</span><select name="family"><option value="">請選擇</option><option value="no">都不是</option><option value="yes">是</option></select></label>
+        </form>
+        <p id="sub-verdict" class="sub-verdict" aria-live="polite">選好上面四題，這裡會顯示結果。</p>
+      </section>
+
+      <section class="sub-box">
+        <h2>2. 每個月能領多少</h2>
+        <form id="sub-calc" class="sub-form">
+          <label class="field"><span>每月租金（不含管理費）</span><input class="text-input" name="rent" type="number" inputmode="numeric" min="0" step="500" placeholder="例如 15000" value="${l ? esc(l.rent) : ""}"></label>
+          <label class="field"><span>租屋在哪一區</span><select name="district">${districts.map((d) => `<option${(l ? l.district : p.district || "西屯區") === d ? " selected" : ""}>${d}</option>`).join("")}</select></label>
+          <label class="field wide"><span>補貼級別</span><select name="level">${opts(SUB.levels, p.level)}</select></label>
+          <label class="field wide"><span>加碼身分（有好幾個就選倍數最高的，不會疊加）</span><select name="bonus">${opts(SUB.bonus, p.bonus)}</select></label>
+        </form>
+        <div id="sub-result" class="sub-result" aria-live="polite"></div>
+        <div class="sub-actions">
+          <button type="button" class="primary-btn" id="sub-save">用這個設定看物件</button>
+          ${subPrefs ? `<button type="button" class="text-btn" id="sub-clear">清除設定</button>` : ""}
+        </div>
+        <p class="sub-fine">按下「用這個設定看物件」後，標示「可申請租補」的物件會直接顯示扣掉租補後每月大約要付多少。設定只存在你這台裝置。</p>
+      </section>
+
+      <section class="sub-box sub-notes">
+        <h2>申請前要知道</h2>
+        <ul>
+          <li>台中市月租金超過 4.5 萬元不能申請；補貼不會超過實際租金。</li>
+          <li>房子要有房屋稅籍。頂樓加蓋要另外有合法證明，大多不能申請。</li>
+          <li>套房、雅房：同一個地址能申請的戶數，依整個地址的登記坪數計算（大約每 2 坪 1 戶），人太多可能領不到。</li>
+          <li>收入門檻、金額以政府當年度公告和審核結果為準，這裡只是估算。申請請到<a href="https://www.nlma.gov.tw/" target="_blank" rel="noopener">國土管理署</a>網站。</li>
+        </ul>
+        <p>想找可以申請租補的房子？<a href="#/" id="sub-browse">看可申請租補的物件</a>，或<a href="#/consult">填找房需求</a>讓我們幫你挑。</p>
+      </section>`;
+
+    const check = $("#sub-check"), calc = $("#sub-calc");
+    const verdict = () => {
+      const f = Object.fromEntries(new FormData(check));
+      const v = $("#sub-verdict");
+      if (f.age === "u18") return (v.className = "sub-verdict no", v.textContent = "未滿 18 歲還不能申請。");
+      if (f.house === "yes") return (v.className = "sub-verdict no", v.textContent = "家裡有自有住宅就不能申請。");
+      if (!f.age || !f.house || !f.income || !f.family) return (v.className = "sub-verdict", v.textContent = "選好上面四題，這裡會顯示結果。");
+      if (f.income === "low" || (f.income === "mid" && f.family === "yes"))
+        return (v.className = "sub-verdict ok", v.textContent = f.family === "yes" ? "看起來可以領，而且有加碼！到下面試算金額。" : "看起來可以領！到下面試算金額。");
+      if (f.income === "unk") return (v.className = "sub-verdict maybe", v.textContent = "收入是關鍵。台中市大約是每人每月 4.8 萬（新婚或有小孩約 5.6 萬）以下，可以先試算看看。");
+      return (v.className = "sub-verdict no", v.textContent = f.income === "mid" ? "收入可能超過門檻（新婚、有小孩的家庭門檻比較高）。" : "收入可能超過門檻，不太能申請。");
+    };
+    const read = () => { const f = Object.fromEntries(new FormData(calc)); return { rent: f.rent, district: f.district, level: f.level, bonus: f.bonus }; };
+    const result = () => {
+      const f = read(), rent = num(f.rent), out = $("#sub-result");
+      const base = SUB.table[subArea(f.district)][Number(f.level) - 1];
+      const max = Math.round(base * subMult(f.bonus));
+      if (!Number.isFinite(rent) || rent <= 0) { out.innerHTML = `<p>這一區、這個級別每月最多可領 <b>${money(max)}</b> 元。填上租金就能算出實際要付多少。</p>`; return; }
+      if (rent > SUB.rentCap) { out.innerHTML = `<p class="no">月租金超過 ${money(SUB.rentCap)} 元，不能申請租金補貼。</p>`; return; }
+      const sub = subsidyOf(rent, f.district, f);
+      out.innerHTML = `<dl class="sub-dl"><div><dt>每月可領</dt><dd><b>${money(sub)}</b> 元</dd></div><div><dt>扣掉後每月房租</dt><dd><b>${money(rent - sub)}</b> 元</dd></div><div><dt>一年大約省</dt><dd><b>${money(sub * 12)}</b> 元</dd></div></dl>`;
+    };
+    check.addEventListener("change", verdict);
+    calc.addEventListener("input", result);
+    result();
+    $("#sub-save").addEventListener("click", () => {
+      const f = read();
+      subPrefs = { level: f.level, bonus: f.bonus, district: f.district };
+      try { localStorage.setItem("fzf-subsidy", JSON.stringify(subPrefs)); } catch {}
+      flash("已設定，可租補的物件會顯示扣掉租補後的月付");
+      location.hash = l ? `#/${encodeURIComponent(l.id)}` : "#/";
+    });
+    $("#sub-clear")?.addEventListener("click", () => {
+      subPrefs = null;
+      try { localStorage.removeItem("fzf-subsidy"); } catch {}
+      flash("已清除租補設定");
+      renderSubsidy();
+    });
+    $("#sub-browse").addEventListener("click", (e) => {
+      e.preventDefault();
+      clearAll();
+      state.feat.add("可申請租補");
+      location.hash = "#/";
+      update();
+    });
+  }
+
   // ---- 物件頁 ----
   function renderDetail(id) {
     const l = listings.find((x) => x.id === id);
@@ -669,7 +867,7 @@
     const fact = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "");
     const list = (title, arr) => (arr && arr.length ? `<section class="d-sec"><h2>${title}</h2><ul class="checks">${arr.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : "");
     const lineBtn = (cls) => cfg.lineContactUrl
-      ? `<a class="${cls}" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">LINE 預約帶看</a>`
+      ? `<a class="${cls}" data-ask="${esc(l.id)}" href="${esc(cfg.lineContactUrl)}" target="_blank" rel="noopener">LINE 預約帶看</a>`
       : `<span class="${cls} off" aria-disabled="true">LINE 預約帶看（即將開放）</span>`;
     const telBtn = (cls) => (cfg.phone ? `<a class="${cls}" href="${esc(telHref(cfg.phone))}" aria-label="打電話 ${esc(cfg.phone)}">打電話 ${esc(cfg.phone)}</a>` : "");
     const feeRows = [
@@ -702,9 +900,13 @@
         <aside class="fee-card">
           ${priceBlock(l)}
           <dl class="fee-rows">${feeRows}</dl>
+          ${canSubsidy(l) ? (subPrefs && subsidyOf(l.rent, l.district)
+            ? `${subsidyLine(l, "sub-line sub-detail")}<a class="sub-link" href="#/subsidy?id=${encodeURIComponent(l.id)}">改租補設定</a>`
+            : `<a class="sub-cta" href="#/subsidy?id=${encodeURIComponent(l.id)}">這間可申請租補，試算每月能省多少 →</a>`) : ""}
           ${lineBtn("btn-line")}
           ${telBtn("btn-tel")}
           <div class="fee-actions">${favBtn(l, "fav-inline")}${cmpBtn(l, "cmp-btn cmp-link")}</div>
+          <div class="fee-more"><button type="button" class="text-btn" data-ask="${esc(l.id)}">複製詢問訊息</button><button type="button" class="text-btn" data-share="${esc(l.id)}">分享這間</button></div>
           <p class="code">物件編號 ${esc(l.id)}</p>
         </aside>
       </div>
@@ -876,7 +1078,7 @@
   // ---- 路由 ----
   let currentTracked = null;
   function route() {
-    const r = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
+    const r = decodeURIComponent(location.hash.replace(/^#\/?/, "").split("?")[0]);
     currentRoute = r;
     const isList = r === "" || r === "saved";
     const isConsult = r === "consult";
@@ -887,15 +1089,17 @@
     views.consult.hidden = !isConsult;
     views.account.hidden = r !== "account";
     views.privacy.hidden = r !== "privacy";
+    views.subsidy.hidden = r !== "subsidy";
     $("#hero").hidden = !isList;
     document.body.classList.toggle("on-detail", !isList && !isPage);
-    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "saved" ? "saved" : r === "account" ? "account" : isList ? "list" : "")));
+    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "subsidy" ? "subsidy" : r === "saved" ? "saved" : r === "account" ? "account" : isList ? "list" : "")));
     if (r !== currentTracked) { currentTracked = r; track(r); }
     if (isList) { document.title = "豐找房｜台中租屋"; renderList(r === "saved"); }
     else if (isConsult) renderConsult();
     else if (r === "compare") renderCompare();
     else if (r === "account") renderAccount();
     else if (r === "privacy") renderPrivacy();
+    else if (r === "subsidy") renderSubsidy();
     else renderDetail(r);
     renderBadges();
     if (!isList) window.scrollTo(0, 0);

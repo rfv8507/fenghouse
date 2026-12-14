@@ -32,6 +32,7 @@
       <nav class="header-nav" aria-label="主選單">
         <a href="#/" data-nav="list">租屋搜尋</a>
         <a href="#/consult" data-nav="consult">找房諮詢</a>
+        <a href="#/subsidy" data-nav="subsidy" class="nav-sub">租補試算</a>
         <a href="#/saved" data-nav="saved" class="nav-icon" aria-label="我的收藏">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg>
           <span id="saved-n" class="nav-badge"></span>
@@ -52,7 +53,7 @@
           <button type="button" class="pop-btn" aria-expanded="false">區域</button>
           <div class="pop-panel" role="group" aria-label="區域">
             <label class="field"><span>縣市</span><select name="city"><option value="">全部縣市</option></select></label>
-            <label class="field"><span>行政區</span><select name="district"><option value="">全部行政區</option></select></label>
+            <div class="field field-wide"><span>行政區（可複選，不選＝全部）</span><div id="district-chips" class="chips district-chips"></div></div>
             <label class="field"><span>捷運站</span><select name="mrt"><option value="">不限</option></select></label>
           </div>
         </div>
@@ -63,6 +64,7 @@
         </button>
         <button type="submit" class="s-btn">搜尋房源</button>
       </form>
+      <p class="hero-sub"><a href="#/subsidy">想知道每個月能領多少租屋補貼？30 秒試算 →</a></p>
     </div>
   </section>
 
@@ -82,6 +84,7 @@
         </label>
       </div>
       <div id="active" class="active-tags"></div>
+      <div id="ask-saved" class="ask-saved" hidden></div>
       <div id="grid" class="grid" aria-live="polite"></div>
       <nav id="pager" class="pager" aria-label="物件分頁"></nav>
       <section class="about" aria-labelledby="about-h">
@@ -124,6 +127,7 @@
       </div>
     </section>
     <section id="account-view" class="account" hidden></section>
+    <section id="subsidy-view" class="subsidy" hidden></section>
     <section id="privacy-view" class="privacy" hidden>
       <h1 class="page-title">隱私權說明</h1>
       <p>豐找房由巨兆地產有限公司經營。這裡說明網站會拿到哪些資料、怎麼使用。</p>
