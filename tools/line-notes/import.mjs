@@ -6,6 +6,8 @@
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）、統一格式的介紹，後台地址補到幾號幾樓之幾，不會新增
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
+//   node tools/line-notes/import.mjs --fix-parking   照「車位待補.txt」裡 kaze 填好的類型、月費更新網站車位，不會新增
+//                       （--fix-equipment 也會優先用這個檔案填好的車位，不會被截圖辨識錯字蓋回去）
 //
 // 選項：
 //   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
@@ -43,6 +45,8 @@ const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const FIX_PLACE = args.includes("--fix-place");
 const FIX_EQUIPMENT = args.includes("--fix-equipment");
+const FIX_PARKING = args.includes("--fix-parking");
+const PARKING_TXT = path.resolve(opt("--parking-file", path.join(HERE, "..", "..", "車位待補.txt")));
 const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
 const TAKE_DOWN_STATUS = opt("--down-status", "自租下");
 const STATE_FILE = path.join(DIR, "import-state.json");
@@ -438,6 +442,57 @@ async function fixPlace(items, state) {
   console.log(`\n改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到（可能已刪除）` : ""}。到網站看看：${SITE}\n`);
 }
 
+// 「車位待補.txt」：每間一段「A760@0713　標題」…「類型：機械式中層」「月費：2000（記事寫的…）」。
+// 回傳 Map(物件編號 → { parking, parkingFee })；類型沒填（＿＿）的不算。
+const PARKING_NAMES = { "平面式": "平面式", "平面": "平面式", "機械式上層": "機械式上層", "上層": "機械式上層", "機械式中層": "機械式中層", "中層": "機械式中層",
+  "機械式下層": "機械式下層", "下層": "機械式下層", "機械式平移": "機械式平移", "平移": "機械式平移", "沒有車位": "", "沒有": "", "無": "" };
+function parkingList() {
+  const out = new Map();
+  if (!fs.existsSync(PARKING_TXT)) return out;
+  const text = fs.readFileSync(PARKING_TXT, "utf8").replace(/^﻿/, "");
+  let id = null, type = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const head = line.match(/^(A\d+)@\d+/);
+    if (head) { id = head[1]; type = null; continue; }
+    if (!id) continue;
+    const t = line.match(/^類型\s*[:：]\s*(.*)$/);
+    if (t) {
+      const v = t[1].replace(/[＿_\s]/g, "");
+      type = !v ? null : v in PARKING_NAMES ? PARKING_NAMES[v] : undefined;
+      if (type === undefined) { console.log(`⚠ 車位待補.txt：${id} 的類型「${t[1].trim()}」看不懂，先跳過`); id = null; }
+      continue;
+    }
+    const f = line.match(/^月費\s*[:：]\s*(.*)$/);
+    if (f && type != null) {
+      const m = f[1].replace(/,/g, "").match(/^\D{0,2}(\d+)/);
+      out.set(id, { parking: type, parkingFee: type && m ? Number(m[1]) : "" });
+      id = null;
+    }
+  }
+  return out;
+}
+
+const park = (p, f) => (p ? `${p}${Number(f) > 0 ? `，另租 ${f}/月` : "，含租金"}` : "沒有車位");
+
+// 已上傳的物件：照「車位待補.txt」填好的車位類型、月費更新，其他欄位不動。
+async function fixParking() {
+  const list = parkingList();
+  if (!list.size) fail(`${PARKING_TXT} 裡沒有填好的車位（「類型：」後面要填 平面式／機械式上層／機械式中層／機械式下層／機械式平移／沒有車位）`);
+  const cookie = await login();
+  const byId = new Map((await api(cookie, "GET", "listings")).listings.map((l) => [l.id, l]));
+  let changed = 0, same = 0, missing = 0;
+  for (const [id, pk] of list) {
+    const cur = byId.get(id);
+    if (!cur) { missing++; console.log(`？ ${id} 網站上找不到`); continue; }
+    if (pk.parking === (cur.parking || "") && String(pk.parkingFee || "") === String(cur.parkingFee || "")) { same++; continue; }
+    await api(cookie, "PUT", `listings/${id}`, { ...cur, parking: pk.parking, parkingFee: pk.parkingFee, status: cur.status });
+    changed++;
+    console.log(`🚗 ${id}  ${cur.title}：${park(cur.parking, cur.parkingFee)} → ${park(pk.parking, pk.parkingFee)}`);
+  }
+  console.log(`\n車位待補.txt 填好 ${list.size} 間：改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到` : ""}。到網站看看：${SITE}\n`);
+}
+
 // 已上傳的物件：附加設備照記事重新判斷（全勾＝591 的設備全都有，「除…」寫到的沒有），車位類型和另租月費也重新判斷。其他欄位不動。
 async function fixEquipment(items, state) {
   const cookie = await login();
@@ -445,6 +500,7 @@ async function fixEquipment(items, state) {
   const byId = new Map(all.map((l) => [l.id, l]));
   let changed = 0, same = 0, unknown = 0;
   const done = new Set();
+  const manual = parkingList();   // kaze 在車位待補.txt 填好的，優先
   for (const it of items) {
     const st = state.notes[it.note.key];
     if (!st?.id || done.has(st.id)) continue;
@@ -452,7 +508,7 @@ async function fixEquipment(items, state) {
     const cur = byId.get(st.id);
     if (!cur) continue;
     const eq = equipmentOf(it.note.text);
-    const pk = parkingOf(it.note.text);
+    const pk = manual.get(st.id) || parkingOf(it.note.text);
     if (eq === null && pk === null) { unknown++; continue; }     // 記事沒寫、或寫待確認：不動
     const next = { ...cur };
     const msg = [];
@@ -461,7 +517,6 @@ async function fixEquipment(items, state) {
       next.equipment = eq;
       msg.push(`設備 ${before.join("、") || "（無）"} → ${eq.join("、") || "（無）"}`);
     }
-    const park = (p, f) => (p ? `${p}${Number(f) > 0 ? `，另租 ${f}/月` : "，含租金"}` : "沒有車位");
     if (pk !== null && (pk.parking !== (cur.parking || "") || String(pk.parkingFee || "") !== String(cur.parkingFee || ""))) {
       next.parking = pk.parking; next.parkingFee = pk.parkingFee;
       msg.push(`車位 ${park(cur.parking, cur.parkingFee)} → ${park(pk.parking, pk.parkingFee)}`);
@@ -494,6 +549,7 @@ console.log(`預覽：${path.join(DIR, "preview.html")}`);
 if (TAKE_DOWN) await takeDown(state);
 else if (FIX_PLACE) await fixPlace(items, state);
 else if (FIX_EQUIPMENT) await fixEquipment(items, state);
+else if (FIX_PARKING) await fixParking();
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
