@@ -6,6 +6,7 @@
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）、統一格式的介紹，後台地址補到幾號幾樓之幾，不會新增
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
+//   node tools/line-notes/import.mjs --fix-mgmt      管理費寫雙月繳／季繳／半年繳／年繳的，更新每月管理費和繳費方式，不會新增
 //   node tools/line-notes/import.mjs --fix-parking   照「車位待補.txt」裡 kaze 填好的類型、月費更新網站車位，不會新增
 //                       （--fix-equipment 也會優先用這個檔案填好的車位，不會被截圖辨識錯字蓋回去）
 //
@@ -46,6 +47,7 @@ const UPLOAD = args.includes("--upload");
 const FIX_PLACE = args.includes("--fix-place");
 const FIX_EQUIPMENT = args.includes("--fix-equipment");
 const FIX_PARKING = args.includes("--fix-parking");
+const FIX_MGMT = args.includes("--fix-mgmt");
 const PARKING_TXT = path.resolve(opt("--parking-file", path.join(HERE, "..", "..", "車位待補.txt")));
 const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
 const TAKE_DOWN_STATUS = opt("--down-status", "自租下");
@@ -493,6 +495,32 @@ async function fixParking() {
   console.log(`\n車位待補.txt 填好 ${list.size} 間：改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到` : ""}。到網站看看：${SITE}\n`);
 }
 
+// 已上傳的物件：管理費有寫雙月繳／季繳／半年繳／年繳的，更新每月管理費和繳費方式（mgmtFee、mgmtPeriod），其他欄位不動。
+async function fixMgmt(items, state) {
+  const cookie = await login();
+  const byId = new Map((await api(cookie, "GET", "listings")).listings.map((l) => [l.id, l]));
+  let changed = 0, same = 0;
+  const done = new Set();
+  const show = (f, p) => (f ? `${f}/月${p ? `（${p}）` : ""}` : "（無）");
+  for (const it of items) {
+    const st = state.notes[it.note.key];
+    if (!st?.id || done.has(st.id)) continue;
+    done.add(st.id);
+    const cur = byId.get(st.id);
+    if (!cur) continue;
+    const f = parseListingText(it.note.text).fields;
+    let period = f.mgmtPeriod || "";
+    const line = (it.note.text.match(/^[^\n]*管理費[^\n]*/m) || [""])[0];
+    if (/前\s*(?:半年|\d+\s*個月)\s*不用繳/.test(line) && !/雙月|兩個月|季|三個月|年繳/.test(line)) period = "";   // 「前半年不用繳」不是半年繳
+    if (!period || f.mgmtFee === "" || f.mgmtFee == null) continue;
+    if (String(cur.mgmtFee || "") === String(f.mgmtFee) && (cur.mgmtPeriod || "") === period) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...cur, mgmtFee: f.mgmtFee, mgmtPeriod: period, status: cur.status });
+    changed++;
+    console.log(`🧾 ${st.id}  ${cur.title}：管理費 ${show(cur.mgmtFee, cur.mgmtPeriod)} → ${show(f.mgmtFee, period)}`);
+  }
+  console.log(`\n管理費不是月繳的：改了 ${changed} 間，${same} 間本來就對。到網站看看：${SITE}\n`);
+}
+
 // 已上傳的物件：附加設備照記事重新判斷（全勾＝591 的設備全都有，「除…」寫到的沒有），車位類型和另租月費也重新判斷。其他欄位不動。
 async function fixEquipment(items, state) {
   const cookie = await login();
@@ -550,6 +578,7 @@ if (TAKE_DOWN) await takeDown(state);
 else if (FIX_PLACE) await fixPlace(items, state);
 else if (FIX_EQUIPMENT) await fixEquipment(items, state);
 else if (FIX_PARKING) await fixParking();
+else if (FIX_MGMT) await fixMgmt(items, state);
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
