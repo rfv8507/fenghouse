@@ -5,7 +5,7 @@ import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
 const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
 const PUBLIC_STATUS = "上架";
