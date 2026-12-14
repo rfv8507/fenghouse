@@ -149,18 +149,30 @@ function statusOf(fields, text) {
 
 // 同一間（同完整地址＋同標題＋同樓層＋同房號＋同租金）貼了好幾次時，只留最新的一則，其他則的照片併進來
 // （例如同一棟分成兩則記事、各放不同房型的照片）
-function dedupe(items) {
+// 地址比對用：去掉空白、縣市，全形數字轉半形（「台中市南區忠明南路1108號」→「南區忠明南路1108號」）
+function addrKey(s) {
+  return String(s || "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/\s|[，,。]/g, "").replace(/^(?:台|臺)中市/, "").replace(/臺/g, "台");
+}
+
+// 同一則記事被分成兩則貼（照片超過 LINE 一則的上限）、或重貼過：完整地址＋房號＋租金一樣就是同一間，
+// 照片併到同一則，只上傳一次。辨識出來的其他文字（標題、樓層）可能有錯字，不拿來比。
+function dedupe(items, state) {
   const groups = new Map();
   for (const it of items) {
     const room = (it.note.text.match(/房號[:：]\s*([^\n（(]*)/) || [])[1] || "";
-    const addr = (it.note.text.match(/地址[:：]\s*([^\n]*)/) || [])[1] || it.data.address || "";
-    const k = `${addr.replace(/\s/g, "")}|${it.data.title}|${it.data.floor}|${room.trim()}|${it.data.rent}`;
+    const addr = addrKey((it.note.text.match(/地址[:：]\s*([^\n]*)/) || [])[1] || it.data.address || "");
+    const k = /\d+號/.test(addr) && it.data.rent
+      ? `${addr}|${room.replace(/\s/g, "")}|${it.data.rent}`
+      : `${addr}|${it.data.title}|${it.data.floor}|${room.trim()}|${it.data.rent}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(it);
   }
   for (const list of groups.values()) {
     if (list.length < 2) continue;
-    const keep = list.reduce((a, b) => (String(b.data.listedAt || "") > String(a.data.listedAt || "") ? b : a));
+    // 已經上傳過的那則優先留下（才不會又新增一間），其次留最新的
+    const up = (it) => (state.notes[it.note.key]?.id ? 1 : 0);
+    const keep = list.reduce((a, b) => (up(b) > up(a) || (up(b) === up(a) && String(b.data.listedAt || "") > String(a.data.listedAt || "")) ? b : a));
     for (const it of list) {
       if (it === keep) continue;
       it.duplicateOf = keep;
@@ -239,10 +251,25 @@ async function upload(items, state) {
   const cookie = await login();
   const saveState = () => fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
   let created = 0, photos = 0;
+  // 網站上已經有的物件（例如先用 LINE 小幫手建好的）：完整地址＋租金一樣就當成同一間，不再新增
+  const claimed = new Set(Object.values(state.notes).map((n) => n.id).filter(Boolean));
+  const onSite = new Map();
+  for (const l of (await api(cookie, "GET", "listings")).listings) {
+    const a = addrKey(l.address);
+    if (/\d+號/.test(a) && l.rent) onSite.set(`${a}|${l.rent}`, l);
+  }
   for (const it of items) {
     if (it.skip) continue;
     if (created >= LIMIT) break;
     const st = (state.notes[it.note.key] ||= { folder: it.note.folder, photos: [] });
+    const same = !st.id && onSite.get(`${addrKey(it.data.address)}|${it.data.rent}`);
+    if (same && !claimed.has(same.id)) {
+      st.id = same.id;
+      claimed.add(same.id);
+      if ((same.photos || []).length) st.photosSaved = true;   // 網站上已經有照片就不再加
+      saveState();
+      console.log(`＝ ${it.note.folder} 網站上已經有這間（${same.id} ${same.title}），不再新增`);
+    }
     if (!st.id) {
       const res = await api(cookie, "POST", "listings", { ...it.data, status: it.status });
       st.id = res.listing.id;
@@ -421,7 +448,7 @@ function report(created, photos) {
 const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) : { notes: {} };
 const notes = loadNotes();
 if (!notes.length) fail(`${DIR} 裡沒有記事（每則記事應該是一個資料夾，裡面有 note.txt）`);
-const items = dedupe(notes.map((note) => ({ note, ...build(note) })));
+const items = dedupe(notes.map((note) => ({ note, ...build(note) })), state);
 for (const it of items) {
   if (!looksLikeListing(it.data)) it.skip = "看起來不是房源";
   else if (it.duplicateOf) it.skip = `和 ${it.duplicateOf.note.folder} 是同一間，照片已併到那一則`;
