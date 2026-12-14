@@ -11,7 +11,7 @@
 - `自租下`、`自住下`、`禁上各大平台`、`不合作`、`暫不行銷`：網站上不顯示（不會依時間自動下架）
 
 ## 車位
-- `parking`：平面式、機械式上層、機械式下層、機械式平移，空白＝沒有車位
+- `parking`：平面式、機械式上層、機械式中層、機械式下層、機械式平移，空白＝沒有車位
 - `parkingFee`：有金額＝可不租、另外計費（不算進每月總額）；空白＝含在租金內
 
 ## LINE 小幫手
@@ -33,7 +33,7 @@
 ## 檔案
 - `public/`：網站與後台的靜態檔案
 - `src/worker.js`：公開 API、後台 API、照片、每日 03:00 檢查
-- `src/line.js`：LINE 小幫手；`src/parse.js`：把物件文字整理成欄位
+- `src/threads.js`：Threads 每日行銷；`src/line.js`：LINE 小幫手；`src/parse.js`：把物件文字整理成欄位
 - `schema.sql`：資料表；`scripts/make-seed.py`：用範例資料產生 `seed.sql`
 
 ## 本機測試
@@ -47,6 +47,16 @@ npm run dev
 ## 部署
 GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 第一次需在 Cloudflare 後台設定祕密變數 `ADMIN_PASSWORD`、`SESSION_SECRET`。
+
+## Threads 每日行銷
+
+- 每天從「上架」的物件隨機挑 3~5 間（最近 14 天發過的先跳過，有照片的優先），在設定的整點時段（預設 12、15、18、20、21 點挑幾個平均分開）各發一篇到 Threads。
+- 文案用後台文案產生器的「脆」版本（開頭隨機換），附最多 10 張照片（只用 JPG、PNG）和網站物件頁連結。
+- 後台「Threads 每日行銷」：開關、今天挑了哪幾間、立刻發下一篇、重新挑、發文時段與篇數、發文紀錄。
+- 授權：Meta for Developers 建立 Threads 應用程式，把自己加成 Threads 測試人員，產生授權碼貼到後台。授權碼存在 D1，每 5 天自動續期（60 天有效）。
+- 還沒貼授權碼時，每天第一個時段改由 LINE 小幫手把當天的草稿傳給你。
+- 發文失敗會用 LINE 通知（一天最多一次）；全部發完會用 LINE 傳當天的貼文連結（可在設定關掉）。
+- 程式在 `src/threads.js`，Worker 每小時整點執行一次（`wrangler.jsonc` 的第二個 cron）。
 
 ## 客人帳號（LINE 登入）
 

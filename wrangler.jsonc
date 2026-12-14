@@ -19,7 +19,7 @@
   "kv_namespaces": [
     { "binding": "PHOTOS", "id": "638125996b5e4c88804c1d9dae4770aa" }
   ],
-  // 每天台灣時間 03:00 檢查物件
-  "triggers": { "crons": ["0 19 * * *"] },
+  // 每天台灣時間 03:00 檢查物件；每小時整點看看要不要發 Threads（src/threads.js）
+  "triggers": { "crons": ["0 19 * * *", "0 * * * *"] },
   "observability": { "enabled": true }
 }

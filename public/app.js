@@ -24,7 +24,7 @@
   const between = (v, lo, hi) => Number.isFinite(v) && v >= lo && v < hi;
   const place = (l) => `${l.city || ""}${l.district || ""}`;
   // 車位：parking 是類型（空白＝沒有車位）。parkingFee 有金額＝可不租、另外計費；空白或 0＝含在租金內
-  const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
+  const PARKING_TYPES = ["平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"];
   const hasParking = (l) => !!l.parking;
   const parkingFeeOf = (l) => num(l.parkingFee);
   const parkingExtra = (l) => hasParking(l) && parkingFeeOf(l) > 0;

@@ -1,7 +1,7 @@
 // 把 LINE 傳來的物件文字（記事本格式或「欄位：內容」格式）整理成物件欄位。
 // 只回傳有讀到的欄位；看不懂的地方放進 warnings，讓小幫手回覆時提醒。
 
-export const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
+export const PARKING_TYPES = ["平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"];
 
 const DISTRICTS = [
   "北屯區", "西屯區", "南屯區", "太平區", "大里區", "霧峰區", "烏日區", "豐原區", "后里區", "石岡區",
@@ -83,8 +83,9 @@ function parseParking(line, out, warn) {
   if (/平移/.test(line)) type = "機械式平移";
   else if (/上層|機械式?上|機上/.test(line)) type = "機械式上層";
   else if (/下層|機械式?下|機下/.test(line)) type = "機械式下層";
+  else if (/中層|機械式?中|機中/.test(line)) type = "機械式中層";
   else if (/平面|平車/.test(line)) type = "平面式";
-  else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、下層還是平移，請補上");
+  else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、中層、下層還是平移，請補上");
   else warn.push("有寫車位，但看不出是平面式還是機械式，請補上");
   if (type) out.parking = type;
   const fee = line.match(/(\d[\d,]*(?:\.\d+)?\s*萬?)\s*元?\s*(?:\/\s*月|每月|一個月)/) || line.match(/(?:另租|另計|加|\+)\s*(\d[\d,]*)/) || line.match(/(\d[\d,]{2,})\s*元/);
@@ -178,8 +179,8 @@ export function parseListingText(raw, opts = {}) {
     DISTRICTS.filter((x) => x.length === 3).find((x) => new RegExp(x.slice(0, 2) + "(?![路街大區])").test(all));
   if (d) out.district = d;
 
-  // 地址
-  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?(?:\s*\d+\s*(?:樓|F)(?:\s*之\s*\d+)?)?/i);
+  // 地址（「數字-數字」照原樣保留：號前面是「幾之幾號」，號或樓後面是「幾樓之幾」）
+  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:\s*[-之]\s*\d+)?號(?:\s*\d{1,2}\s*-\s*\d+(?![\d樓F號]))?)?(?:\s*\d+\s*(?:樓|F)(?:\s*[-之]\s*\d+)?)?/i);
   if (addr) out.address = addr[0].replace(/^臺中市/, "台中市");
 
   // 格局、類型
@@ -295,7 +296,12 @@ export function parseListingText(raw, opts = {}) {
   if (e.id) out.id = e.id.toUpperCase();
   if (e.address) out.address = e.address;
   // 地址只存在後台（不在網站公開欄位裡），所以保留完整的門牌、樓層、之幾，方便幫客人確認是哪一間
-  if (out.address) out.address = out.address.replace(/^臺中市/, "台中市");
+  // 「數字-數字」照 kaze 的寫法統一成「之」：630-1號→630之1號、3F-8→3樓之8、號5-8→號5樓之8、4F→4樓（和匯入工具一致）
+  if (out.address) out.address = out.address.replace(/^臺中市/, "台中市")
+    .replace(/(\d+)\s*-\s*(\d+)\s*號/g, "$1之$2號")
+    .replace(/號\s*(\d{1,2})\s*-\s*(\d+)(?![\d樓F])/gi, "號$1樓之$2")
+    .replace(/(\d+)\s*F/gi, "$1樓")
+    .replace(/樓\s*-\s*(\d+)/g, "樓之$1");
   if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
   if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
   if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);
@@ -324,7 +330,7 @@ export function parseListingText(raw, opts = {}) {
   }
   // 沒寫所在樓層時，從地址的「5樓」補
   if (!out.floor) {
-    const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
+    const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓|-\s*\d)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
     if (f) out.floor = Number(f[1]);
   }
   if (out.floor && out.totalFloors && out.floor > out.totalFloors) out.rooftop = true;

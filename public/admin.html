@@ -75,11 +75,60 @@
         </details>
       </section>
 
+      <section class="line-box th-box" id="th-box" hidden>
+        <div class="line-head">
+          <h2>Threads 每日行銷</h2>
+          <p id="th-status" class="line-status"></p>
+          <label class="th-switch"><input type="checkbox" id="th-enabled"> 開啟</label>
+        </div>
+        <p class="hint">每天從上架中的物件隨機挑幾間，到了時段用「脆」版文案＋照片＋網站連結發到 Threads（最近發過的會先跳過）。還沒貼授權碼時，改成每天由 LINE 小幫手把草稿傳給你。</p>
+        <div id="th-plan"></div>
+        <p class="th-actions">
+          <button type="button" class="btn small primary" id="th-post">立刻發下一篇</button>
+          <button type="button" class="btn small" id="th-replan">重新挑今天的</button>
+        </p>
+        <details class="line-setup" id="th-log-box">
+          <summary>最近發文紀錄</summary>
+          <div id="th-log"></div>
+        </details>
+        <details class="line-setup" id="th-settings">
+          <summary>設定</summary>
+          <form id="th-cfg" class="inq-add th-cfg">
+            <label class="grow">發文時段（整點，台灣時間，用逗號隔開）<input name="hours" placeholder="12, 15, 18, 20, 21"></label>
+            <label>每天最少<input name="min" type="number" min="1" max="10"></label>
+            <label>最多<input name="max" type="number" min="1" max="10"></label>
+            <label>幾天內不重複<input name="cooldown" type="number" min="0" max="90"></label>
+            <label class="check-line"><input name="notify" type="checkbox"> 每天發完用 LINE 告訴我</label>
+            <button type="submit" class="btn small primary">儲存設定</button>
+          </form>
+          <h3 class="th-h">Threads 授權碼</h3>
+          <p id="th-token-status"></p>
+          <form id="th-token" class="inq-add">
+            <label class="grow">授權碼（Access Token）<input name="token" type="password" autocomplete="off" placeholder="貼上整段授權碼"></label>
+            <label>應用程式密鑰（可不填）<input name="appSecret" type="password" autocomplete="off" placeholder="Threads App Secret"></label>
+            <button type="submit" class="btn small primary">儲存授權碼</button>
+          </form>
+          <p><button type="button" class="link danger-link" id="th-token-del">移除授權碼（改回 LINE 草稿）</button></p>
+          <ol class="th-steps">
+            <li>到 <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">Meta for Developers</a> 建立應用程式，用途選「存取 Threads API」。</li>
+            <li>用途的權限加上 <code>threads_basic</code>、<code>threads_content_publish</code>。</li>
+            <li>「應用程式角色」新增 Threads 測試人員（填你的 Threads 帳號），再到 Threads App「設定 → 帳號 → 網站權限 → 邀請」按接受。</li>
+            <li>用「User Token Generator」產生授權碼貼到上面。如果拿到的是 1 小時的短效授權碼，連同應用程式設定裡的「Threads 應用程式密鑰」一起貼，網站會換成 60 天的，之後自動續期。</li>
+          </ol>
+        </details>
+      </section>
+
       <section class="inq-box" id="inq-box" hidden>
         <div class="line-head">
-          <h2>找房需求</h2>
+          <h2>客人需求・自動配對</h2>
           <p id="inq-status" class="line-status"></p>
         </div>
+        <form id="inq-add" class="inq-add">
+          <label>客人<input name="name" maxlength="40" placeholder="例如 陳小姐"></label>
+          <label class="grow">需求條件（一句話就好）<input name="need" maxlength="300" placeholder="例如 西屯 北屯 2房 可貓 租補 2萬5內" required></label>
+          <button type="submit" class="btn small primary">新增並配對</button>
+        </form>
+        <p class="hint">會依區域、預算（含管理費，多 10% 內也算）、房數、寵物、租補、入籍、車位找上架中的物件。之後有新物件上架並且完全符合，LINE 小幫手會通知你。</p>
         <div id="inq-list"></div>
         <details class="line-setup">
           <summary>設定資料</summary>
@@ -109,6 +158,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
         </button>
         <h2 id="ed-title">編輯物件</h2>
+        <button type="button" class="btn small" id="ed-text">產生文案</button>
+        <button type="button" class="btn small" id="ed-copy">複製成新物件</button>
         <a id="ed-view" href="#" target="_blank" rel="noopener">網站上的頁面</a>
       </header>
       <div class="ed-body">
@@ -210,9 +261,38 @@
     </form>
   </dialog>
 
+  <!-- 文案產生器 -->
+  <dialog id="writer" class="writer">
+    <div class="wr-in">
+      <header class="ed-head">
+        <button type="button" class="icon-btn" data-wr-close aria-label="關閉">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+        </button>
+        <h2 id="wr-title">產生文案</h2>
+      </header>
+      <div class="wr-body">
+        <div class="wr-tabs" role="tablist">
+          <button type="button" role="tab" data-wr="ig" aria-selected="true">IG</button>
+          <button type="button" role="tab" data-wr="threads">脆 Threads</button>
+          <button type="button" role="tab" data-wr="591">591</button>
+        </div>
+        <p class="hint" id="wr-hint"></p>
+        <textarea id="wr-text" rows="16" spellcheck="false" aria-label="文案內容"></textarea>
+        <p class="wr-count" id="wr-count"></p>
+      </div>
+      <footer class="wr-foot">
+        <button type="button" class="btn small" id="wr-hook">換一個開頭</button>
+        <button type="button" class="btn primary" id="wr-copy">複製文案</button>
+      </footer>
+    </div>
+  </dialog>
+
   <datalist id="districts"></datalist>
   <datalist id="mrts"></datalist>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="match.js"></script>
+  <script src="copywriter.js"></script>
   <script src="admin.js"></script>
 </body>
 </html>
