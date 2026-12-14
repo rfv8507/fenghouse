@@ -16,7 +16,19 @@
     includes: ["管理費", "水費", "電費", "網路費", "瓦斯費", "清潔費"],
   };
   const PUBLIC = "上架";
-  let statuses = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
+  // 狀態分兩組：上架中（網站看得到）、下架（網站看不到）。以伺服器給的為準
+  let onMarket = ["上架", "收斡旋", "沒定"];
+  let offMarket = ["收定", "簽約", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
+  let statuses = [...onMarket, ...offMarket];
+  let LEASE_DAYS = 14;
+  const isOn = (l) => onMarket.includes(l.status);
+  const STATUS_HINT = {
+    上架: "網站上顯示這間。",
+    收斡旋: "客人在談條件，網站照常顯示。下面記下客人想談什麼。",
+    沒定: "收定後客人或屋主反悔、沒收定金，網站照常顯示，繼續招租。",
+    收定: "網站上不顯示。之後簽約就改成「簽約」；客人或屋主反悔就改成「沒定」，會重新上架。",
+    簽約: "網站上不顯示。填好租約期間，到期前 2 週 LINE 小幫手會提醒你。",
+  };
   let listings = [];
   let tab = "all";
   // 物件列表分頁：每頁 30 間；換分頁標籤或搜尋時回到第 1 頁，存檔、改狀態後留在原本那頁
@@ -75,6 +87,8 @@
     const [data, st] = await Promise.all([api("listings"), api("stats").catch(() => null)]);
     if (st) renderStats(st);
     statuses = data.statuses || statuses;
+    if (data.onMarket) { onMarket = data.onMarket; offMarket = data.offMarket; }
+    if (data.leaseNoticeDays) LEASE_DAYS = data.leaseNoticeDays;
     listings = data.listings;
     $("#login").hidden = true; $("#app").hidden = false;
     renderCheck(data.lastCheck);
@@ -86,8 +100,8 @@
   }
 
   // 只有「上架中」的物件出錯才算需要修正（下架的不會出現在網站上）
-  const needsFix = (l) => l.status === PUBLIC && l.problems.some((p) => !p.startsWith("待確認"));
-  const isPending = (l) => l.status === PUBLIC && l.problems.some((p) => p.startsWith("待確認"));
+  const needsFix = (l) => isOn(l) && l.problems.some((p) => !p.startsWith("待確認"));
+  const isPending = (l) => isOn(l) && l.problems.some((p) => p.startsWith("待確認"));
   // 上架天數：用上架日期算（沒有就用建立日期），台灣時間
   const todayTW = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
   const daysListed = (l) => {
@@ -96,12 +110,18 @@
     return Math.max(0, Math.round((Date.parse(todayTW()) - Date.parse(d)) / 864e5));
   };
   const STALE_DAYS = 60;
-  const isStale = (l) => l.status === PUBLIC && daysListed(l) >= STALE_DAYS;
+  const isStale = (l) => isOn(l) && daysListed(l) >= STALE_DAYS;
+  // 簽約：租約還剩幾天（沒填到期日＝null）
+  const leaseLeft = (l) => (l.status === "簽約" && /^\d{4}-\d{2}-\d{2}$/.test(l.leaseEnd || "") ? Math.round((Date.parse(l.leaseEnd) - Date.parse(todayTW())) / 864e5) : null);
+  const leaseSoon = (l) => { const n = leaseLeft(l); return n != null && n <= LEASE_DAYS; };
+  const leaseLabel = (n) => (n > 0 ? `剩 ${n} 天` : n === 0 ? "今天到期" : `已過期 ${-n} 天`);
   const TABS = [
     ["all", "全部", () => true],
-    ["on", "上架中", (l) => l.status === PUBLIC],
+    ["on", "上架中", isOn],
+    ["nego", "收斡旋", (l) => l.status === "收斡旋"],
     ["old", `上架超過 ${STALE_DAYS} 天`, isStale],
-    ["off", "已下架", (l) => l.status !== PUBLIC],
+    ["off", "已下架", (l) => !isOn(l)],
+    ["lease", "租約 2 週內到期", leaseSoon],
     ["fix", "上架中需修正", needsFix],
     ["ask", "上架中待確認", isPending],
   ];
@@ -247,7 +267,7 @@
   $("#th-post").addEventListener("click", (e) => thPost("", e.target));
   $("#th-plan").addEventListener("click", (e) => {
     const ed = e.target.closest("[data-edit]");
-    if (ed) { const l = listings.find((x) => x.id === ed.dataset.edit); if (l) openEditor(l); return; }
+    if (ed) { const l = listings.find((x) => x.id === ed.dataset.edit); if (l) openPreview(l); return; }
     const b = e.target.closest("[data-th-now]");
     if (b) thPost(b.dataset.thNow, b);
   });
@@ -308,7 +328,7 @@
   }
   // ---- 配對 ----
   const CLOSED = ["已成交", "已結案"];
-  const matchesOf = (q) => { const c = FZMatch.parse(q.answers); return c.districts.length || c.budgetMax || c.rooms || c.needs.length ? FZMatch.top(c, listings, 5) : []; };
+  const matchesOf = (q) => { const c = FZMatch.parse(q.answers); return c.districts.length || c.budgetMax || c.rooms || c.needs.length ? FZMatch.top(c, listings, 5, isOn) : []; };
   function matchBadge(q) {
     if (CLOSED.includes(q.status)) return "";
     const full = matchesOf(q).filter(({ m }) => m.full).length;
@@ -347,7 +367,7 @@
 
   $("#inq-list").addEventListener("click", async (e) => {
     const ed = e.target.closest("[data-edit]");
-    if (ed) { openEditor(listings.find((l) => l.id === ed.dataset.edit)); return; }
+    if (ed) { const l = listings.find((x) => x.id === ed.dataset.edit); if (l) openPreview(l); return; }
     const sh = e.target.closest("[data-inq-share]");
     if (sh) {
       const q = inq.inquiries.find((x) => x.id === sh.closest("[data-inq]").dataset.inq);
@@ -375,21 +395,25 @@
     const uniq = (k) => [...new Set(listings.map((l) => l[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
     $("#districts").innerHTML = uniq("district").map((v) => `<option value="${esc(v)}">`).join("");
     $("#mrts").innerHTML = uniq("mrt").map((v) => `<option value="${esc(v)}">`).join("");
+    // 業務名字：從「誰有屋主賴」「開發業務」拆出來（拿掉分成的數字）
+    const names = new Set();
+    listings.forEach((l) => [l.lineHolder, l.developer].forEach((v) => String(v || "").split(/[、,，/\s]+/).forEach((n) => { n = n.replace(/\d+%?$/, "").trim(); if (n && n.length <= 12 && !/[:：]/.test(n)) names.add(n); })));
+    $("#agents").innerHTML = [...names].sort((a, b) => a.localeCompare(b, "zh-Hant")).map((v) => `<option value="${esc(v)}">`).join("");
   }
 
   function render() {
     $("#tabs").innerHTML = TABS.map(([k, label, fn]) => {
       const n = listings.filter(fn).length;
-      return `<button type="button" role="tab" data-tab="${k}" aria-selected="${tab === k}" class="${k === "fix" && n ? "warn" : ""}">${label}<span>${n}</span></button>`;
+      return `<button type="button" role="tab" data-tab="${k}" aria-selected="${tab === k}" class="${(k === "fix" || k === "lease") && n ? "warn" : ""}">${label}<span>${n}</span></button>`;
     }).join("");
     const q = $("#q").value.trim().toLowerCase();
     const fn = TABS.find((t) => t[0] === tab)[2];
     const rows = listings
       .filter(fn)
-      .filter((l) => !q || [l.id, l.title, l.address, l.district, l.mrt].join(" ").toLowerCase().includes(q))
+      .filter((l) => !q || [l.id, l.title, l.address, l.district, l.mrt, l.lineHolder, l.developer].join(" ").toLowerCase().includes(q))
       .sort((a, b) => Number(needsFix(b)) - Number(needsFix(a)) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
     if (!rows.length) {
-      $("#table").innerHTML = `<div class="empty">${q ? `找不到符合「${esc(q)}」的物件。` : tab === "fix" ? "目前沒有需要修正的物件。" : "這裡還沒有物件。"}</div>`;
+      $("#table").innerHTML = `<div class="empty">${q ? `找不到符合「${esc(q)}」的物件。` : tab === "fix" ? "目前沒有需要修正的物件。" : tab === "lease" ? `沒有 ${LEASE_DAYS} 天內到期的租約。` : "這裡還沒有物件。"}</div>`;
       $("#pager").innerHTML = "";
       return;
     }
@@ -441,16 +465,17 @@
       : `<span class="tag ok">沒有問題</span>`;
     const vw = viewsById[l.id] || { mobile: 0, desktop: 0 };
     const upd = l.updatedAt ? new Date(l.updatedAt).toLocaleDateString("zh-TW", { month: "numeric", day: "numeric" }) : "";
-    return `<div class="row ${l.status === PUBLIC ? "" : "is-off"} ${needsFix(l) ? "is-bad" : ""}" data-id="${esc(l.id)}">
-      <button type="button" class="thumb" data-edit="${esc(l.id)}" aria-label="編輯 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
+    return `<div class="row ${isOn(l) ? "" : "is-off"} ${needsFix(l) ? "is-bad" : ""}" data-id="${esc(l.id)}">
+      <button type="button" class="thumb" data-view="${esc(l.id)}" aria-label="查看 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
       <div class="r-main">
-        <button type="button" class="r-title" data-edit="${esc(l.id)}">${esc(l.title || "（沒有標題）")}</button>
-        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}${l.status === PUBLIC && daysListed(l) != null ? `<span class="r-days${isStale(l) ? " old" : ""}" title="上架日期 ${esc(l.listedAt || "")}">上架 ${daysListed(l)} 天</span>` : ""}</p>
+        <button type="button" class="r-title" data-view="${esc(l.id)}">${esc(l.title || "（沒有標題）")}</button>
+        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}${isOn(l) && daysListed(l) != null ? `<span class="r-days${isStale(l) ? " old" : ""}" title="上架日期 ${esc(l.listedAt || "")}">上架 ${daysListed(l)} 天</span>` : ""}</p>
+        ${rowMeta(l)}
       </div>
       <p class="r-price">${money(monthly)}<small> 元</small></p>
       <p class="r-views" title="手機 ${fmt(vw.mobile)} 次，電腦 ${fmt(vw.desktop)} 次">${fmt(vw.mobile + vw.desktop)}<small> 次</small></p>
       <label class="r-status"><span class="sr-only">${esc(l.id)} 的狀態</span>
-        <select data-status="${esc(l.id)}">${statuses.map((s) => `<option ${s === l.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+        <select data-status="${esc(l.id)}">${statusOptions(l.status)}</select>
       </label>
       <div class="r-probs">${probs}</div>
       <p class="r-upd">${esc(upd)}</p>
@@ -460,7 +485,32 @@
 
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; page = 1; render(); } });
   $("#q").addEventListener("input", () => { page = 1; render(); });
-  $("#table").addEventListener("click", (e) => { const b = e.target.closest("[data-edit]"); if (b) openEditor(listings.find((l) => l.id === b.dataset.edit)); });
+  $("#table").addEventListener("click", (e) => {
+    const v = e.target.closest("[data-view]");
+    if (v) { openPreview(listings.find((l) => l.id === v.dataset.view)); return; }
+    const b = e.target.closest("[data-edit]");
+    if (b) openEditor(listings.find((l) => l.id === b.dataset.edit));
+  });
+
+  // 狀態下拉選單：上架中、下架分兩組
+  function statusOptions(cur) {
+    const opt = (s) => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`;
+    const extra = statuses.includes(cur) || !cur ? "" : `<option selected>${esc(cur)}</option>`;
+    return `${extra}<optgroup label="上架中（網站看得到）">${onMarket.map(opt).join("")}</optgroup><optgroup label="下架（網站看不到）">${offMarket.map(opt).join("")}</optgroup>`;
+  }
+  // 列表第二行：誰有屋主賴、開發業務、租約到期、收斡旋內容
+  function rowMeta(l) {
+    const bits = [];
+    if (l.status === "簽約") {
+      const n = leaseLeft(l);
+      bits.push(n == null ? `<span class="r-flag bad">簽約・還沒填租約到期日</span>`
+        : `<span class="r-flag ${n <= LEASE_DAYS ? "bad" : ""}" title="租約 ${esc(l.leaseStart || "？")} ~ ${esc(l.leaseEnd)}">租約到 ${esc(l.leaseEnd)}（${leaseLabel(n)}）</span>`);
+    }
+    if (l.status === "收斡旋") bits.push(`<span class="r-flag ask" title="${esc(l.negotiation || "")}">斡旋：${esc(l.negotiation ? (l.negotiation.length > 24 ? l.negotiation.slice(0, 24) + "…" : l.negotiation) : "（還沒寫要談什麼）")}</span>`);
+    if (l.lineHolder) bits.push(`<span class="r-who">屋主賴 <b>${esc(l.lineHolder)}</b></span>`);
+    if (l.developer) bits.push(`<span class="r-who">開發 <b>${esc(l.developer)}</b></span>`);
+    return bits.length ? `<p class="r-meta">${bits.join("")}</p>` : "";
+  }
 
   // 在列表直接改狀態
   $("#table").addEventListener("change", async (e) => {
@@ -473,10 +523,77 @@
     try {
       const { listing } = await api(`listings/${encodeURIComponent(id)}/status`, { method: "PATCH", body: JSON.stringify({ status: sel.value }) });
       Object.assign(l, listing, { problems: l.problems });
-      toast(sel.value === PUBLIC ? `${id} 已上架，網站上看得到了` : `${id} 已改成「${sel.value}」，網站上不再顯示`);
+      toast(sel.value === PUBLIC ? `${id} 已上架，網站上看得到了`
+        : onMarket.includes(sel.value) ? `${id} 已改成「${sel.value}」，網站上照常顯示`
+        : sel.value === "簽約" && !listing.leaseEnd ? `${id} 已改成「簽約」，記得打開編輯填租約期間，到期前才會提醒你`
+        : `${id} 已改成「${sel.value}」，網站上不再顯示`);
       render();
     } catch (err) { sel.value = prev; sel.disabled = false; toast(err.message, true); }
   });
+
+  // ---- 物件資訊預覽：只看不改，要改再按「編輯」 ----
+  const pv = $("#preview");
+  let pvItem = null;
+  function openPreview(l) {
+    if (!l) return;
+    pvItem = l;
+    const monthly = Number(l.rent || 0) + Number(l.mgmtFee || 0);
+    const vw = viewsById[l.id] || { mobile: 0, desktop: 0 };
+    const row = (k, v) => (v === "" || v == null ? "" : `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`);
+    const chips = (arr, cls = "") => (arr && arr.length ? arr.map((x) => `<span class="tag ${cls}">${esc(x)}</span>`).join("") : `<span class="pv-none">—</span>`);
+    const floor = [l.floorText || (l.floor ? `${l.floor} 樓` : ""), l.totalFloors ? `共 ${l.totalFloors} 樓` : "", l.rooftop ? "頂樓加蓋" : ""].filter(Boolean).join("／");
+    const park = l.parking ? `${l.parking}${Number(l.parkingFee) > 0 ? `（另租 ${money(l.parkingFee)} 元／月）` : "（含在租金內）"}` : "沒有車位";
+    const n = leaseLeft(l);
+    let stDetail = "";
+    if (l.status === "簽約") stDetail = l.leaseEnd ? `租約 ${l.leaseStart || "？"} ~ ${l.leaseEnd}（${leaseLabel(n)}）${n != null && n <= LEASE_DAYS ? "，該聯繫屋主問要不要再招租了" : ""}` : "還沒填租約到期日，到期前沒辦法提醒你。";
+    if (l.status === "收斡旋") stDetail = l.negotiation ? `客人想談：${l.negotiation}` : "還沒寫客人想談什麼。";
+    $("#pv-title").textContent = `${l.id}　${l.title || "（沒有標題）"}`;
+    $("#pv-view").href = `/#/${encodeURIComponent(l.id)}`;
+    $("#pv-view").hidden = $("#pv-text").hidden = !isOn(l);
+    $("#pv-body").innerHTML = `
+      <div class="pv-status ${isOn(l) ? "on" : "off"}">
+        <p><span class="pv-st">${esc(l.status)}</span>${isOn(l) ? "網站上看得到" : "已下架，網站上看不到"}${isOn(l) && daysListed(l) != null ? `・上架 ${daysListed(l)} 天` : ""}</p>
+        ${stDetail ? `<p class="pv-st-detail ${l.status === "簽約" && (n == null || n <= LEASE_DAYS) ? "t-bad" : ""}">${esc(stDetail)}</p>` : ""}
+        ${l.problems && l.problems.length ? `<p class="pv-probs">${l.problems.map((p) => `<span class="tag ${p.startsWith("待確認") ? "ask" : "bad"}">${esc(p)}</span>`).join("")}</p>` : ""}
+      </div>
+      <section class="pv-sec pv-inner">
+        <h3>內部資料<small>網站上不顯示</small></h3>
+        <dl class="pv-dl">
+          <div><dt>誰有屋主賴</dt><dd>${esc(l.lineHolder || "—")}</dd></div>
+          <div><dt>開發業務</dt><dd>${esc(l.developer || "—")}</dd></div>
+          ${row("房東聯絡", l.landlord)}${row("地址", l.address)}
+        </dl>
+        ${l.note ? `<details class="pv-note"><summary>備註</summary><p class="pv-pre">${esc(l.note)}</p></details>` : ""}
+      </section>
+      <div class="pv-photos">${(l.photos || []).length ? l.photos.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="照片 ${i + 1}" loading="lazy"></a>`).join("") : `<p class="pv-none">還沒有照片</p>`}</div>
+      <section class="pv-sec">
+        <h3>費用</h3>
+        <dl class="pv-dl">
+          <div><dt>每月總額</dt><dd><b>${money(monthly)} 元</b></dd></div>
+          ${row("租金", l.rent !== "" ? `${money(l.rent)} 元` : "")}
+          ${row("管理費", Number(l.mgmtFee) > 0 ? `${money(l.mgmtFee)} 元／月${l.mgmtPeriod ? `（${l.mgmtPeriod}）` : ""}` : "")}
+          ${row("車位", park)}
+        </dl>
+      </section>
+      <section class="pv-sec">
+        <h3>基本資料</h3>
+        <dl class="pv-dl">
+          ${row("行政區", [l.city, l.district].filter(Boolean).join(" "))}${row("捷運站", l.mrt)}${row("社區", l.community)}${row("網站顯示位置", l.location)}
+          ${row("類型", l.type)}${row("型態", l.building)}${row("格局", l.layout)}${row("房數", l.rooms)}${row("坪數", l.sizePing ? `${l.sizePing} 坪` : "")}${row("樓層", floor)}
+          ${row("性別限制", l.gender)}${row("上架日期", l.listedAt)}${row("瀏覽", `${fmt(vw.mobile + vw.desktop)} 次（手機 ${fmt(vw.mobile)}、電腦 ${fmt(vw.desktop)}）`)}
+          ${row("最後更新", l.updatedAt ? tTW(l.updatedAt) : "")}
+        </dl>
+      </section>
+      <section class="pv-sec"><h3>特色</h3><p class="pv-chips">${chips(l.features, "ok")}${(l.pending || []).length ? chips(l.pending.map((x) => `待確認：${x}`), "ask") : ""}</p></section>
+      <section class="pv-sec"><h3>設備</h3><p class="pv-chips">${chips(l.equipment)}</p></section>
+      <section class="pv-sec"><h3>租金包含</h3><p class="pv-chips">${chips(l.includes)}</p></section>
+      <section class="pv-sec"><h3>介紹</h3><p class="pv-pre">${esc(l.description || "—")}</p></section>`;
+    if (!pv.open) pv.showModal();
+    $("#pv-body").scrollTop = 0;
+  }
+  pv.addEventListener("click", (e) => { if (e.target.closest("[data-pv-close]") || e.target === pv) pv.close(); });
+  $("#pv-edit").addEventListener("click", () => { const l = pvItem; pv.close(); openEditor(l); });
+  $("#pv-text").addEventListener("click", () => openWriter(pvItem.id));
 
   // ---- 編輯 ----
   const dlg = $("#editor");
@@ -509,7 +626,7 @@
     $("#ed-delete-confirm").hidden = true; $("#ed-delete").hidden = false;
     $("#ed-error").textContent = "";
     f.elements.namedItem("id").readOnly = !isNew;
-    const base = tpl ? { ...tpl, id: "", photos: [], status: PUBLIC, listedAt: todayTW() } : editing;
+    const base = tpl ? { ...tpl, id: "", photos: [], status: PUBLIC, listedAt: todayTW(), leaseStart: "", leaseEnd: "", negotiation: "" } : editing;
     const v = { city: "台中市", status: PUBLIC, listedAt: todayTW(), ...base };
     for (const el of f.elements) {
       if (!el.name || el.type === "file") continue;
@@ -518,8 +635,11 @@
       else if (el.name === "pending") el.value = (v.pending || []).join("、");
       else el.value = v[el.name] ?? "";
     }
-    $("#ed-status").innerHTML = statuses.map((s) =>
+    const seg = (list) => list.map((s) =>
       `<label><input type="radio" name="status" value="${esc(s)}" ${s === v.status ? "checked" : ""}><span>${esc(s)}</span></label>`).join("");
+    $("#ed-status").innerHTML = `<p class="st-h">上架中<small>網站看得到</small></p><div class="seg seg-on">${seg(onMarket)}</div>
+      <p class="st-h">下架<small>網站看不到</small></p><div class="seg seg-off">${seg(offMarket)}${statuses.includes(v.status) ? "" : seg([v.status])}</div>`;
+    syncStatus();
     photos = [...(v.photos || [])];
     renderPhotos();
     updateProblems();
@@ -532,7 +652,7 @@
   function collect() {
     const fd = new FormData(f);
     const out = {};
-    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "mgmtPeriod", "parking", "parkingFee", "description", "landlord", "note", "status"])
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "mgmtPeriod", "parking", "parkingFee", "description", "landlord", "note", "status", "lineHolder", "developer", "leaseStart", "leaseEnd", "negotiation"])
       out[k] = (fd.get(k) ?? "").toString().trim();
     out.rooftop = f.elements.namedItem("rooftop").checked;
     for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);
@@ -564,6 +684,7 @@
     if (!l.layout && !l.type) out.push("缺少格局或類型");
     if (!l.photos || !l.photos.length) out.push("沒有照片");
     if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
+    if (l.status === "簽約" && !l.leaseEnd) out.push("簽約還沒填租約到期日（到期前沒辦法提醒）");
     return out;
   }
   function updateProblems() {
@@ -575,7 +696,23 @@
     box.innerHTML = p.map((m) => `<span class="tag ${m.startsWith("待確認") ? "ask" : "bad"}">${esc(m)}</span>`).join("");
   }
   f.addEventListener("input", () => { dirty = true; dupOk = false; updateProblems(); });
-  f.addEventListener("change", () => { dirty = true; dupOk = false; updateProblems(); });
+  f.addEventListener("change", (e) => {
+    dirty = true; dupOk = false;
+    if (e.target.name === "status") syncStatus();
+    // 只填租約開始日：到期日自動帶一年（開始日＋1 年－1 天）
+    if (e.target.name === "leaseStart" && e.target.value && !f.leaseEnd.value) {
+      const d = new Date(`${e.target.value}T00:00:00Z`); d.setUTCFullYear(d.getUTCFullYear() + 1); d.setUTCDate(d.getUTCDate() - 1);
+      f.leaseEnd.value = d.toISOString().slice(0, 10);
+    }
+    updateProblems();
+  });
+  // 依狀態顯示：簽約→租約期間，收斡旋→要談的內容
+  function syncStatus() {
+    const st = (f.querySelector("input[name=status]:checked") || {}).value || "";
+    $("#ed-lease").hidden = st !== "簽約";
+    $("#ed-nego").hidden = st !== "收斡旋";
+    $("#ed-st-hint").textContent = STATUS_HINT[st] || (onMarket.includes(st) ? "網站上照常顯示。" : "選這個狀態，網站上就不會顯示這間。");
+  }
 
   function close() {
     if (dirty && !$("#ed-close-warn")) {

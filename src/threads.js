@@ -17,6 +17,7 @@ import "./window-shim.js";
 import "../public/config.js"; // 官方 LINE ID、電話（和網站共用）
 import "../public/copywriter.js"; // 文案產生器（和後台共用，設定 globalThis.FZCopy）
 import { stGet, stPut, pushToAdmins, pushMessagesToAdmins } from "./line.js";
+import { isOnMarket } from "./parse.js";
 
 const API = "https://graph.threads.com/v1.0";
 const SITE = globalThis.SITE_CONFIG || {};
@@ -125,7 +126,8 @@ async function ensureUser(env, t) {
 
 // ---------- 挑物件 ----------
 function eligible(all, deps) {
-  return all.filter((l) => l.status === "上架" && !deps.problemsOf(l).some((m) => deps.isBlocking(m) && m !== "沒有照片"));
+  // 收斡旋、沒定也還在招租，照樣可以發；收定、簽約等下架的不發
+  return all.filter((l) => isOnMarket(l.status) && !deps.problemsOf(l).some((m) => deps.isBlocking(m) && m !== "沒有照片"));
 }
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const daysSince = (day, today) => (day ? Math.round((Date.parse(today) - Date.parse(day)) / 864e5) : Infinity);

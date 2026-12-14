@@ -330,3 +330,52 @@ body:has(.writer[open]) { overflow: hidden; }
 .pg-jump input::-webkit-outer-spin-button, .pg-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .pg-jump input:focus { outline: none; border-color: var(--pine); }
 @media (max-width: 480px) { .pg-row { flex-wrap: nowrap; gap: 4px; } .pg-num, .pg-step { min-width: 34px; height: 38px; padding: 0 6px; font-size: 14px; } }
+
+/* ---- 狀態分組、簽約租期、收斡旋 ---- */
+.st-h { font-size: 13px; color: var(--stone); margin: 4px 0 6px; clear: both; }
+.st-h small { margin-left: 6px; font-size: 12px; }
+.st-h + .seg { margin-bottom: 10px; }
+.seg-on input:checked + span { background: var(--pine); border-color: var(--pine); }
+.seg-off label:first-child input:checked + span { background: var(--ink); border-color: var(--ink); }
+.st-extra { margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--paper); clear: both; }
+.st-lease { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.st-lease .hint { grid-column: 1 / -1; margin-top: 0; }
+.st-extra label.full { margin-top: 0; }
+fieldset .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; clear: both; }
+.r-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 12.5px; color: var(--stone); }
+.r-who b { color: var(--ink); font-weight: 500; }
+.r-flag { border-radius: 4px; padding: 0 6px; background: var(--ok-bg); color: var(--ok-fg); font-weight: 500; }
+.r-flag.ask { background: var(--ask-bg); color: var(--ask-fg); }
+.r-flag.bad { background: var(--no-bg); color: var(--no-fg); }
+
+/* ---- 物件資訊預覽 ---- */
+.pv-in { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+.preview .ed-head { flex-wrap: wrap; }
+.pv-body { padding-top: 16px; }
+.pv-status { border-radius: var(--r); padding: 12px 14px; background: var(--paper); }
+.pv-status.on { background: var(--ok-bg); }
+.pv-st { display: inline-block; font-weight: 700; margin-right: 10px; padding: 0 10px; border-radius: 4px; background: var(--ink); color: var(--white); }
+.pv-status.on .pv-st { background: var(--pine); }
+.pv-st-detail { margin-top: 6px; white-space: pre-wrap; }
+.pv-probs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.pv-photos { display: flex; gap: 8px; overflow-x: auto; margin: 16px 0 0; padding-bottom: 4px; }
+.pv-photos img { height: 140px; width: auto; border-radius: 6px; display: block; }
+.pv-sec { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+.pv-sec h3 { font-size: 16px; margin: 0 0 8px; }
+.pv-sec h3 small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--stone); }
+.pv-inner { border: 1px dashed #c9cec5; border-radius: var(--r); padding: 12px 14px; }
+.pv-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; margin: 0; }
+.pv-dl div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; }
+.pv-dl dt { color: var(--stone); font-size: 14px; }
+.pv-dl dd { margin: 0; word-break: break-word; }
+.pv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pv-pre { white-space: pre-wrap; word-break: break-word; }
+.pv-none { color: var(--stone); }
+.pv-note { margin-top: 10px; }
+.pv-note summary { cursor: pointer; color: var(--stone); font-size: 14px; }
+@media (max-width: 860px) {
+  .pv-in { max-height: 100dvh; height: 100%; }
+  .pv-dl, .st-lease, fieldset .two { grid-template-columns: 1fr; }
+  .preview .ed-head h2 { flex-basis: calc(100% - 56px); font-size: 18px; }
+  .preview .ed-head #pv-edit { margin-left: auto; }
+}
