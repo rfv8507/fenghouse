@@ -9,6 +9,7 @@
     type: ["整層住家", "獨立套房", "分租套房", "雅房", "車位", "其他"],
     building: ["公寓", "電梯大樓", "透天厝", "別墅"],
     gender: ["男女皆可", "限男", "限女"],
+    mgmtPeriod: [["", "月繳"], "雙月繳", "季繳", "半年繳", "年繳"],
     parking: [["", "沒有車位"], "平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"],
     features: ["可養貓", "可養寵物", "可開伙", "有電梯", "有陽台", "近捷運", "近公車", "高樓層", "可短租", "可申請租補", "可入籍", "免服務費"],
     equipment: ["冷氣", "洗衣機", "冰箱", "熱水器", "天然瓦斯", "網路", "床", "衣櫃", "沙發", "第四台", "電視", "桌椅"],
@@ -484,7 +485,7 @@
   function buildEditorOptions() {
     $$("select[data-opts]", f).forEach((sel) => {
       const list = OPTS[sel.dataset.opts];
-      sel.innerHTML = (sel.dataset.opts === "parking" ? "" : `<option value="">未填</option>`) +
+      sel.innerHTML = (["parking", "mgmtPeriod"].includes(sel.dataset.opts) ? "" : `<option value="">未填</option>`) +
         list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}">${esc(t)}</option>`; }).join("");
     });
     $$("[data-pick]", f).forEach((box) => {
@@ -531,7 +532,7 @@
   function collect() {
     const fd = new FormData(f);
     const out = {};
-    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "mgmtPeriod", "parking", "parkingFee", "description", "landlord", "note", "status"])
       out[k] = (fd.get(k) ?? "").toString().trim();
     out.rooftop = f.elements.namedItem("rooftop").checked;
     for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);

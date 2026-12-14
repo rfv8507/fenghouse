@@ -212,7 +212,9 @@
         <fieldset class="grid">
           <legend>費用</legend>
           <label>租金（元／月）<input name="rent" type="number" min="0" step="100" inputmode="numeric" required></label>
-          <label>管理費（元／月）<input name="mgmtFee" type="number" min="0" step="100" inputmode="numeric" placeholder="沒有就留空"></label>
+          <label>管理費（換算成每月）<input name="mgmtFee" type="number" min="0" step="1" inputmode="numeric" placeholder="沒有就留空"></label>
+          <label>管理費繳法<select name="mgmtPeriod" data-opts="mgmtPeriod"></select></label>
+          <p class="hint span2">雙月繳、季繳的管理費，金額請填「換算成每月」的數字（例如季繳 6,000 元就填 2,000），網站會在後面註明繳法。</p>
           <label>車位<select name="parking" data-opts="parking"></select></label>
           <label>車位另租（元／月）<input name="parkingFee" type="number" min="0" step="100" inputmode="numeric" placeholder="含在租金內就留空"></label>
           <p class="hint span2">車位可以不租、要另外付錢的，才填金額（就是記事本裡車位後面括號寫的價錢）。沒寫就代表含在租金內。</p>

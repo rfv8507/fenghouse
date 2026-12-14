@@ -240,7 +240,7 @@ function applyEdit(l, f) {
   const changed = [];
   const names = {
     title: "標題", address: "地址", district: "行政區", mrt: "捷運站", type: "類型", building: "型態", layout: "格局", rooms: "房數",
-    sizePing: "坪數", floor: "樓層", totalFloors: "總樓層", rent: "租金", mgmtFee: "管理費", parking: "車位", parkingFee: "車位另租",
+    sizePing: "坪數", floor: "樓層", totalFloors: "總樓層", rent: "租金", mgmtFee: "管理費", mgmtPeriod: "管理費繳法", parking: "車位", parkingFee: "車位另租",
     gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加", community: "社區", location: "網站位置",
   };
   for (const k of Object.keys(names)) {
@@ -267,7 +267,7 @@ function summary(l, core, origin, { brief = false } = {}) {
     `標題：${l.title || "（未填）"}`,
     `區域：${(l.address?.includes(l.district) ? l.address : [l.district, l.address].filter(Boolean).join(" ")) || "（未填）"}`,
     `格局：${[l.layout || l.type, l.sizePing ? `${l.sizePing}坪` : "", l.floor ? `${l.floor}${l.totalFloors ? "/" + l.totalFloors : ""}樓` : "", l.building].filter(Boolean).join("・") || "（未填）"}`,
-    `租金：${l.rent ? fmt(l.rent) + " 元" : "（未填）"}${Number(l.mgmtFee) > 0 ? `＋管理費 ${fmt(l.mgmtFee)} 元` : ""}`,
+    `租金：${l.rent ? fmt(l.rent) + " 元" : "（未填）"}${Number(l.mgmtFee) > 0 ? `＋管理費 ${fmt(l.mgmtFee)} 元${l.mgmtPeriod ? `（${l.mgmtPeriod}）` : ""}` : ""}`,
     `車位：${park}`,
     l.features?.length ? `特色：${l.features.join("、")}` : "",
     l.pending?.length ? `待確認：${l.pending.join("、")}` : "",
