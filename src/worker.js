@@ -129,6 +129,8 @@ async function nextId(env) {
 async function createListing(env, body, status, wantedId) {
   const id = String(wantedId || "").trim().toUpperCase() || (await nextId(env));
   if (!/^[\w-]{1,20}$/.test(id)) throw httpError(400, "物件編號只能用英文、數字與 -");
+  // 狀態寫錯時不要默默當成「上架」，直接拒絕（空白才當上架）
+  if (status && !STATUSES.includes(status)) throw httpError(400, `狀態「${status}」不在清單中，要用：${STATUSES.join("、")}`);
   if (await readOne(env, id)) throw httpError(409, `物件編號 ${id} 已經存在`);
   const now = new Date().toISOString();
   await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
@@ -138,6 +140,7 @@ async function createListing(env, body, status, wantedId) {
 async function saveListing(env, id, body, status) {
   const existing = await readOne(env, id);
   if (!existing) throw httpError(404, `找不到物件 ${id}`);
+  if (status && !STATUSES.includes(status)) throw httpError(400, `狀態「${status}」不在清單中，要用：${STATUSES.join("、")}`);
   const data = clean(body);
   // 舊照片若被移除，一併刪掉檔案
   const removed = (existing.photos || []).filter((u) => !data.photos.includes(u) && u.startsWith("/photos/"));
