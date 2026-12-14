@@ -22,7 +22,6 @@ const FEATURES = [
   ["近捷運", /近捷運|捷運.{0,6}(?:步行|走路|分鐘)/],
   ["近公車", /公車/],
   ["高樓層", /高樓層/],
-  ["免服務費", /免服務費/],
 ];
 const EQUIPMENT = [
   ["冷氣", /冷氣/], ["洗衣機", /洗衣機/], ["冰箱", /冰箱/], ["熱水器", /熱水器/], ["天然瓦斯", /天然氣|天然瓦斯/],
@@ -56,8 +55,10 @@ export function money(s) {
 // 回傳 { fee: 每月金額, period: 繳法 }。數字後面沒寫單位的，當成每月金額（記事本習慣先寫每月、括號再寫總額）
 export function parseMgmt(text) {
   const t = String(text || "").replace(/,/g, "");
-  const period = /雙月|兩個月|2\s*個月/.test(t) ? "雙月繳" : /季|三個月|3\s*個月/.test(t) ? "季繳"
-    : /半年|六個月|6\s*個月/.test(t) ? "半年繳" : /年繳|一年|\/\s*年|每年/.test(t) ? "年繳" : "";
+  // 「前半年不用繳」「前3個月免繳」是優惠，不是繳法，判斷繳法時先拿掉
+  const tp = t.replace(/前\s*(?:半年|[一二三四五六\d]+\s*個?月)[^，,）)]*?(?:不用繳|免繳|免收|免費|不收)/g, "");
+  const period = /雙月|兩個月|2\s*個月/.test(tp) ? "雙月繳" : /季|三個月|3\s*個月/.test(tp) ? "季繳"
+    : /半年|六個月|6\s*個月/.test(tp) ? "半年繳" : /年繳|一年|\/\s*年|每年/.test(tp) ? "年繳" : "";
   // 明寫每月多少：「=一個月1468」「4113/月」「每月2200」
   const perMonth = t.match(/[=＝]\s*(?:一個月|每月|月)\s*(\d+)/) || t.match(/(\d+)\s*元?\s*\/\s*月/) || t.match(/每月\s*(\d+)/);
   if (perMonth) return { fee: Number(perMonth[1]), period };
@@ -508,7 +509,7 @@ export function autoLocation(l) {
   if (l.mrt) return `近${mrtName(l.mrt)}`;
   return "";
 }
-const ADVANTAGES = ["可養寵物", "可養貓", "近捷運", "有電梯", "可開伙", "有陽台", "可申請租補", "可入籍", "高樓層", "免服務費"];
+const ADVANTAGES = ["可養寵物", "可養貓", "近捷運", "有電梯", "可開伙", "有陽台", "可申請租補", "可入籍", "高樓層"];
 // 沒寫標題時自動產生，例如「中港晶華大樓 2房1廳1衛」、「近廣三SOGO 分租套房」、「北區 可養寵物 透天分租套房」
 export function autoTitle(l) {
   const kind = l.type === "整層住家" || !l.type ? l.layout || l.type || "" : l.type;
