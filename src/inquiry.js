@@ -76,6 +76,18 @@ export async function adminInquiries(request, env, path) {
     const { results } = await env.DB.prepare("SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 200").all();
     return json({ steps: INQUIRY_STEPS, configured: tallyConfigured(env), webhookUrl: `${new URL(request.url).origin}/api/tally/webhook`, inquiries: results.map(row) });
   }
+  // 後台手動新增客人需求（Tally 還沒接好時用）：名字＋一句條件
+  if (path === "inquiries" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const name = String(body.name || "").trim().slice(0, 40), need = String(body.need || "").trim().slice(0, 300);
+    if (!need) return json({ error: "請填客人的需求條件" }, 400);
+    const now = new Date().toISOString();
+    const id = `m-${Date.now().toString(36)}`;
+    const answers = [["姓名", name || "（沒填名字）"], ["需求", need]];
+    await env.DB.prepare("INSERT INTO inquiries (id, user_id, created_at, updated_at, status, message, answers) VALUES (?, NULL, ?, ?, ?, '', ?)")
+      .bind(id, now, now, INQUIRY_STEPS[1], JSON.stringify(answers)).run();
+    return json({ inquiry: row({ id, created_at: now, updated_at: now, status: INQUIRY_STEPS[1], message: "", answers: JSON.stringify(answers) }) }, 201);
+  }
   const m = path.match(/^inquiries\/([^/]+)$/);
   if (m && request.method === "PATCH") {
     const body = await request.json().catch(() => ({}));
@@ -83,9 +95,16 @@ export async function adminInquiries(request, env, path) {
     if (!cur) return json({ error: "找不到這筆需求" }, 404);
     const status = INQUIRY_STEPS.includes(body.status) ? body.status : cur.status;
     const message = typeof body.message === "string" ? body.message.trim().slice(0, 300) : cur.message;
+    // 「需求」那一行可以改（手動新增的條件，或補充 Tally 表單沒寫到的）
+    let answers = cur.answers;
+    if (typeof body.need === "string") {
+      const list = JSON.parse(cur.answers || "[]").filter(([k]) => k !== "需求");
+      if (body.need.trim()) list.push(["需求", body.need.trim().slice(0, 300)]);
+      answers = JSON.stringify(list);
+    }
     const now = new Date().toISOString();
-    await env.DB.prepare("UPDATE inquiries SET status = ?, message = ?, updated_at = ? WHERE id = ?").bind(status, message, now, cur.id).run();
-    return json({ inquiry: row({ ...cur, status, message, updated_at: now }) });
+    await env.DB.prepare("UPDATE inquiries SET status = ?, message = ?, answers = ?, updated_at = ? WHERE id = ?").bind(status, message, answers, now, cur.id).run();
+    return json({ inquiry: row({ ...cur, status, message, answers, updated_at: now }) });
   }
   if (m && request.method === "DELETE") {
     await env.DB.prepare("DELETE FROM inquiries WHERE id = ?").bind(decodeURIComponent(m[1])).run();

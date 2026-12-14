@@ -198,31 +198,78 @@
   const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function renderInq(data) {
     inq = data;
-    // 還沒設定 Tally 通知、也沒有任何需求時，不顯示這一區
-    $("#inq-box").hidden = !data.configured && !data.inquiries.length;
+    // 可以手動新增客人需求，所以這一區一直顯示
+    $("#inq-box").hidden = false;
     $("#inq-webhook").textContent = data.webhookUrl;
     const open = data.inquiries.filter((q) => !["已成交", "已結案"].includes(q.status)).length;
-    $("#inq-status").innerHTML = !data.configured
-      ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 TALLY_SIGNING_SECRET，並在 Tally 設定 Webhook`
-      : `共 ${data.inquiries.length} 筆，處理中 ${open} 筆`;
+    $("#inq-status").innerHTML = `共 ${data.inquiries.length} 筆，處理中 ${open} 筆${data.configured ? "" : "（Tally 表單還沒接上，先用下面手動新增）"}`;
     $("#inq-list").innerHTML = data.inquiries.length ? data.inquiries.map((q) => `
       <details class="inq-row" data-inq="${esc(q.id)}">
-        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}</span>${q.member ? `<span class="tag">會員</span>` : ""}<span class="inq-st">${esc(q.status)}</span></summary>
-        <dl class="inq-ans">${q.answers.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}<small class="inq-crit">${esc(FZMatch.summary(FZMatch.parse(q.answers)) || "條件不足，無法配對")}</small></span>${q.member ? `<span class="tag">會員</span>` : ""}${matchBadge(q)}<span class="inq-st">${esc(q.status)}</span></summary>
+        ${matchList(q)}
+        <dl class="inq-ans">${q.answers.filter(([k]) => k !== "需求").map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
         <div class="inq-edit">
           <label>進度<select data-inq-status>${data.steps.map((s) => `<option ${s === q.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
+          <label class="grow">需求條件（可以補充或修改）<input data-inq-need value="${esc((q.answers.find(([k]) => k === "需求") || [])[1] || "")}" maxlength="300" placeholder="例如 西屯 2房 可貓 2萬5內"></label>
           <label class="grow">給客人的話（會員在網站上看得到）<input data-inq-msg value="${esc(q.message)}" maxlength="300" placeholder="例如：已幫你挑好 3 間，週六下午可以看房"></label>
           <button type="button" class="btn small primary" data-inq-save>儲存</button>
         </div>
       </details>`).join("") : `<p class="hint">還沒有收到需求表單。</p>`;
   }
+  // ---- 配對 ----
+  const CLOSED = ["已成交", "已結案"];
+  const matchesOf = (q) => { const c = FZMatch.parse(q.answers); return c.districts.length || c.budgetMax || c.rooms || c.needs.length ? FZMatch.top(c, listings, 5) : []; };
+  function matchBadge(q) {
+    if (CLOSED.includes(q.status)) return "";
+    const full = matchesOf(q).filter(({ m }) => m.full).length;
+    return full ? `<span class="tag ok">${full} 間完全符合</span>` : "";
+  }
+  function matchList(q) {
+    const list = matchesOf(q);
+    if (!list.length) return `<p class="hint inq-none">目前沒有接近的上架物件。</p>`;
+    return `<div class="inq-match"><p class="inq-mh">符合的物件<button type="button" class="link" data-inq-share>複製推薦訊息</button></p>
+      ${list.map(({ l, m }) => `<div class="inq-m">
+        <button type="button" class="r-id" data-edit="${esc(l.id)}">${esc(l.id)}</button>
+        <span class="inq-mt">${esc(l.title || "")}<small>${esc(l.district || "")}・每月 ${money(FZMatch.monthly(l))} 元</small></span>
+        <span class="inq-tags">${m.full ? `<span class="tag ok">完全符合</span>` : ""}${m.misses.map((x) => `<span class="tag ask">差在 ${esc(x)}</span>`).join("")}</span>
+        <a href="/#/${encodeURIComponent(l.id)}" target="_blank" rel="noopener">網站頁面</a>
+      </div>`).join("")}</div>`;
+  }
+  // 推薦訊息：物件名稱、月付、網站連結，複製後貼給客人
+  function shareText(q) {
+    const name = ((q.answers[0] || [])[1] || "").replace(/（沒填名字）/, "");
+    const all = matchesOf(q), full = all.filter(({ m }) => m.full);
+    const lines = (full.length ? full : all).map(({ l }) => `・${l.title}（${l.district}，每月 ${money(FZMatch.monthly(l))} 元）\n  ${location.origin}/#/${encodeURIComponent(l.id)}`);
+    return `${name ? `${name}您好，` : "您好，"}依照您的需求，幫您挑了這幾間：\n${lines.join("\n")}\n有喜歡的跟我說，幫您約看房時間！`;
+  }
+  $("#inq-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target), btn = e.submitter; btn.disabled = true;
+    try {
+      const { inquiry } = await api("inquiries", { method: "POST", body: JSON.stringify({ name: fd.get("name"), need: fd.get("need") }) });
+      e.target.reset();
+      renderInq(await api("inquiries"));
+      const row = $(`[data-inq="${CSS.escape(inquiry.id)}"]`); if (row) { row.open = true; row.scrollIntoView({ block: "nearest" }); }
+      toast("已新增，下面列出符合的物件");
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
+
   $("#inq-list").addEventListener("click", async (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { openEditor(listings.find((l) => l.id === ed.dataset.edit)); return; }
+    const sh = e.target.closest("[data-inq-share]");
+    if (sh) {
+      const q = inq.inquiries.find((x) => x.id === sh.closest("[data-inq]").dataset.inq);
+      try { await navigator.clipboard.writeText(shareText(q)); toast("推薦訊息已複製，貼到 LINE 給客人"); } catch { toast("無法複製", true); }
+      return;
+    }
     const b = e.target.closest("[data-inq-save]");
     if (!b) return;
     const row = b.closest("[data-inq]");
     b.disabled = true;
     try {
-      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value }) });
+      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value, need: $("[data-inq-need]", row).value }) });
       renderInq(await api("inquiries"));
       const again = $(`[data-inq="${CSS.escape(row.dataset.inq)}"]`); if (again) again.open = true;
     } catch (err) { b.disabled = false; b.textContent = "儲存失敗，再按一次"; b.title = err.message; }

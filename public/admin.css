@@ -264,3 +264,20 @@ fieldset input[readonly] { background: var(--paper); color: var(--stone); }
 /* 上架天數 */
 .r-days { display: inline-block; margin-left: 8px; font-size: 12px; color: var(--stone); }
 .r-days.old { color: var(--ask-fg); background: var(--ask-bg); border-radius: 4px; padding: 0 6px; font-weight: 500; }
+
+/* 客人需求・自動配對 */
+.inq-add { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 6px 0 4px; }
+.inq-add label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--stone); }
+.inq-add .grow { flex: 1; min-width: 240px; }
+.inq-add input { font-size: 15px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r); }
+.inq-crit { display: block; font-weight: 400; font-size: 13px; color: var(--stone); }
+.inq-match { margin: 0 0 12px; padding: 10px 12px; background: var(--paper); border-radius: var(--r); }
+.inq-mh { display: flex; justify-content: space-between; align-items: center; margin: 0 0 6px; font-weight: 500; font-size: 14px; }
+.inq-m { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.inq-m:first-of-type { border-top: 0; }
+.inq-m .r-id { border: 0; cursor: pointer; font: inherit; }
+.inq-mt small { display: block; color: var(--stone); font-size: 12.5px; }
+.inq-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.inq-none { margin: 0 0 10px; }
+@media (max-width: 680px) { .inq-m { grid-template-columns: auto 1fr; } .inq-tags, .inq-m > a { grid-column: 2; justify-content: flex-start; } }
+@media (max-width: 680px) { .inq-row summary { flex-wrap: wrap; row-gap: 4px; } .inq-who { flex-basis: calc(100% - 104px); } }
