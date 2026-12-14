@@ -83,9 +83,19 @@
   // 只有「上架中」的物件出錯才算需要修正（下架的不會出現在網站上）
   const needsFix = (l) => l.status === PUBLIC && l.problems.some((p) => !p.startsWith("待確認"));
   const isPending = (l) => l.status === PUBLIC && l.problems.some((p) => p.startsWith("待確認"));
+  // 上架天數：用上架日期算（沒有就用建立日期），台灣時間
+  const todayTW = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
+  const daysListed = (l) => {
+    const d = l.listedAt || (l.createdAt || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    return Math.max(0, Math.round((Date.parse(todayTW()) - Date.parse(d)) / 864e5));
+  };
+  const STALE_DAYS = 60;
+  const isStale = (l) => l.status === PUBLIC && daysListed(l) >= STALE_DAYS;
   const TABS = [
     ["all", "全部", () => true],
     ["on", "上架中", (l) => l.status === PUBLIC],
+    ["old", `上架超過 ${STALE_DAYS} 天`, isStale],
     ["off", "已下架", (l) => l.status !== PUBLIC],
     ["fix", "上架中需修正", needsFix],
     ["ask", "上架中待確認", isPending],
@@ -261,7 +271,7 @@
       <button type="button" class="thumb" data-edit="${esc(l.id)}" aria-label="編輯 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
       <div class="r-main">
         <button type="button" class="r-title" data-edit="${esc(l.id)}">${esc(l.title || "（沒有標題）")}</button>
-        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}</p>
+        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}${l.status === PUBLIC && daysListed(l) != null ? `<span class="r-days${isStale(l) ? " old" : ""}" title="上架日期 ${esc(l.listedAt || "")}">上架 ${daysListed(l)} 天</span>` : ""}</p>
       </div>
       <p class="r-price">${money(monthly)}<small> 元</small></p>
       <p class="r-views" title="手機 ${fmt(vw.mobile)} 次，電腦 ${fmt(vw.desktop)} 次">${fmt(vw.mobile + vw.desktop)}<small> 次</small></p>
@@ -310,18 +320,22 @@
     });
   }
 
-  function openEditor(l) {
+  // tpl：從某間複製成新物件（照片不複製，因為刪除或移除照片時檔案會一起刪掉）
+  function openEditor(l, tpl) {
     editing = l || {};
     const isNew = !l;
+    dupOk = false;
     f.reset();
-    $("#ed-title").textContent = isNew ? "新增物件" : `編輯 ${l.id}`;
+    $("#ed-title").textContent = tpl ? `新增物件（從 ${tpl.id} 複製）` : isNew ? "新增物件" : `編輯 ${l.id}`;
+    $("#ed-copy").hidden = isNew;
     $("#ed-view").hidden = isNew;
     $("#ed-view").href = isNew ? "#" : `/#/${encodeURIComponent(l.id)}`;
     $("#ed-danger").hidden = isNew;
     $("#ed-delete-confirm").hidden = true; $("#ed-delete").hidden = false;
     $("#ed-error").textContent = "";
     f.elements.namedItem("id").readOnly = !isNew;
-    const v = { city: "台中市", status: PUBLIC, listedAt: new Date().toISOString().slice(0, 10), ...editing };
+    const base = tpl ? { ...tpl, id: "", photos: [], status: PUBLIC, listedAt: todayTW() } : editing;
+    const v = { city: "台中市", status: PUBLIC, listedAt: todayTW(), ...base };
     for (const el of f.elements) {
       if (!el.name || el.type === "file") continue;
       if (el.type === "checkbox" && el.name === "rooftop") el.checked = !!v.rooftop;
@@ -334,8 +348,9 @@
     photos = [...(v.photos || [])];
     renderPhotos();
     updateProblems();
-    dirty = false;
-    dlg.showModal();
+    dirty = !!tpl;
+    if (tpl) { $("#ed-error").textContent = "照片沒有一起複製，請重新加入這間的照片。"; }
+    if (!dlg.open) dlg.showModal();
     dlg.querySelector(".ed-body").scrollTop = 0;
   }
 
@@ -351,6 +366,20 @@
     return out;
   }
 
+  // ---- 查重：新增物件時，同一間（記事本原文的完整地址＋租金，或 地址路段＋租金＋樓層＋坪數 都一樣）先提醒 ----
+  const norm = (s) => String(s ?? "").replace(/\s+/g, "").replace(/臺/g, "台");
+  const fullAddr = (l) => { const m = /地址\s*[:：]\s*([^\n]+)/.exec(l.note || ""); return m ? norm(m[1]) : ""; };
+  const same = (a, b) => norm(a) !== "" && norm(a) === norm(b);
+  function dupsOf(l) {
+    if (!(Number(l.rent) > 0)) return [];
+    const fa = fullAddr(l);
+    return listings.filter((x) => x.id !== editing?.id && Number(x.rent) === Number(l.rent) && (
+      (fa && fa === fullAddr(x)) ||
+      (same(x.address, l.address) && same(x.floor, l.floor) && same(x.sizePing, l.sizePing))
+    ));
+  }
+  let dupOk = false; // 看過重複提醒、確定不是同一間
+
   // 和伺服器同一套檢查，邊改邊看
   function problemsOf(l) {
     const out = [];
@@ -363,13 +392,15 @@
     return out;
   }
   function updateProblems() {
-    const p = problemsOf(collect());
+    const cur = collect();
+    const p = problemsOf(cur);
+    if (!editing.id) dupsOf(cur).forEach((d) => p.unshift(`可能重複：${d.id} ${d.title || ""}（${d.status}）`));
     const box = $("#ed-problems");
     box.hidden = !p.length;
     box.innerHTML = p.map((m) => `<span class="tag ${m.startsWith("待確認") ? "ask" : "bad"}">${esc(m)}</span>`).join("");
   }
-  f.addEventListener("input", () => { dirty = true; updateProblems(); });
-  f.addEventListener("change", () => { dirty = true; updateProblems(); });
+  f.addEventListener("input", () => { dirty = true; dupOk = false; updateProblems(); });
+  f.addEventListener("change", () => { dirty = true; dupOk = false; updateProblems(); });
 
   function close() {
     if (dirty && !$("#ed-close-warn")) {
@@ -391,6 +422,12 @@
     e.preventDefault();
     const body = collect();
     const isNew = !editing.id;
+    const dups = isNew ? dupsOf(body) : [];
+    if (dups.length && !dupOk) {
+      dupOk = true;
+      $("#ed-error").innerHTML = `這間可能已經有了：${dups.map((d) => `<button type="button" class="link" data-open-dup="${esc(d.id)}">${esc(d.id)}</button>`).join("、")}。確定不是同一間，再按一次「儲存」。`;
+      return;
+    }
     const btn = $("#ed-save"); btn.disabled = true; btn.textContent = "儲存中…";
     $("#ed-error").textContent = "";
     try {
@@ -403,6 +440,12 @@
       toast(isNew ? `已新增 ${listing.id}` : `${listing.id} 已儲存，網站同步更新`);
     } catch (err) { $("#ed-error").textContent = err.message; }
     btn.disabled = false; btn.textContent = "儲存";
+  });
+
+  $("#ed-copy").addEventListener("click", () => { const src = { ...collect(), id: editing.id }; openEditor(null, src); });
+  $("#ed-error").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-open-dup]");
+    if (b) window.open(`/#/${encodeURIComponent(b.dataset.openDup)}`, "_blank", "noopener");
   });
 
   $("#ed-delete").addEventListener("click", () => { $("#ed-delete").hidden = true; $("#ed-delete-confirm").hidden = false; });
