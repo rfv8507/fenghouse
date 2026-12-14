@@ -179,7 +179,7 @@ export function parseListingText(raw, opts = {}) {
   if (d) out.district = d;
 
   // 地址
-  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?/);
+  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?(?:\s*\d+\s*(?:樓|F)(?:\s*之\s*\d+)?)?/i);
   if (addr) out.address = addr[0].replace(/^臺中市/, "台中市");
 
   // 格局、類型
@@ -294,8 +294,8 @@ export function parseListingText(raw, opts = {}) {
   if (e.title) out.title = e.title;
   if (e.id) out.id = e.id.toUpperCase();
   if (e.address) out.address = e.address;
-  // 網站上的地址只到路段巷弄，門牌號碼和樓層不公開
-  if (out.address) out.address = out.address.replace(/(\d+(?:之\d+)?號|\d+樓).*$/, "").replace(/^臺中市/, "台中市");
+  // 地址只存在後台（不在網站公開欄位裡），所以保留完整的門牌、樓層、之幾，方便幫客人確認是哪一間
+  if (out.address) out.address = out.address.replace(/^臺中市/, "台中市");
   if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
   if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
   if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);
