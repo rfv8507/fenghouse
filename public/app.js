@@ -170,10 +170,11 @@
     { key: "norooftop", label: "其他", kind: "multi", special: true, options: ["排除頂樓加蓋"] },
   ];
   const state = {};
-  const resetState = (list) => list.forEach((f) => (state[f.key] = f.kind === "multi" ? new Set() : ""));
+  // 行政區可複選：state.district 是一組行政區，任一符合就算
+  const resetState = (list) => { list.forEach((f) => (state[f.key] = f.kind === "multi" ? new Set() : "")); state.district = new Set(); };
   resetState(FILTERS);
   let rentMin = "", rentMax = "";
-  const AREA_FIELDS = ["city", "district", "mrt"];
+  const AREA_FIELDS = ["city", "mrt"];
 
   // ---- 載入 ----
   async function load() {
@@ -208,9 +209,18 @@
     values.forEach((v) => { const o = document.createElement("option"); o.value = o.textContent = v; sel.appendChild(o); });
     if (values.includes(keep)) sel.value = keep;
   }
+  // 行政區按台中常用順序排（市區在前），其他縣市的排後面
+  const DISTRICT_ORDER = ["西屯區", "北屯區", "南屯區", "西區", "北區", "中區", "南區", "東區", "大里區", "太平區", "烏日區", "霧峰區", "潭子區", "大雅區", "豐原區", "后里區", "神岡區", "石岡區", "東勢區", "新社區", "清水區", "沙鹿區", "梧棲區", "大甲區", "外埔區", "大安區", "大肚區", "龍井區", "和平區"];
   function refreshDistricts() {
     const c = form.city.value;
-    fillSelect(form.district, uniq(listings.filter((l) => !c || l.city === c).map((l) => l.district)), form.district.value);
+    const inCity = listings.filter((l) => !c || l.city === c);
+    const rank = (d) => { const i = DISTRICT_ORDER.indexOf(d); return i < 0 ? 999 : i; };
+    const names = uniq(inCity.map((l) => l.district)).sort((a, b) => rank(a) - rank(b));
+    [...state.district].forEach((d) => names.includes(d) || state.district.delete(d));
+    const n = (d) => inCity.filter((l) => l.district === d).length;
+    $("#district-chips").innerHTML = names.length
+      ? names.map((d) => `<button type="button" class="chip" data-key="district" data-v="${esc(d)}" aria-pressed="${state.district.has(d)}">${esc(d)}<span class="chip-n">${n(d)}</span></button>`).join("")
+      : `<span class="panel-note">沒有物件</span>`;
   }
 
   function chips(f) {
@@ -252,7 +262,7 @@
       // 條件按鈕
       const chip = e.target.closest(".chip");
       if (chip) {
-        const f = FILTERS.find((x) => x.key === chip.dataset.key);
+        const f = FILTERS.find((x) => x.key === chip.dataset.key) || { kind: "multi", key: chip.dataset.key };
         const v = chip.dataset.v;
         if (f.kind === "multi") state[f.key].has(v) ? state[f.key].delete(v) : state[f.key].add(v);
         else {
@@ -327,6 +337,7 @@
   function writeUrl() {
     const p = new URLSearchParams();
     ["q", ...AREA_FIELDS, "sort"].forEach((k) => form[k].value && !(k === "sort" && form[k].value === "new") && p.set(k, form[k].value));
+    if (state.district.size) p.set("district", [...state.district].join(","));
     FILTERS.forEach((f) => {
       const s = state[f.key];
       if (s instanceof Set ? s.size : s) p.set(f.key, s instanceof Set ? [...s].join(",") : s);
@@ -339,7 +350,8 @@
   function readUrl() {
     const p = new URLSearchParams(location.search);
     if (p.get("city")) { form.city.value = p.get("city"); refreshDistricts(); }
-    ["q", "district", "mrt", "sort"].forEach((k) => p.get(k) && (form[k].value = p.get(k)));
+    ["q", "mrt", "sort"].forEach((k) => p.get(k) && (form[k].value = p.get(k)));
+    if (p.get("district")) { state.district = new Set(p.get("district").split(",")); refreshDistricts(); }
     FILTERS.forEach((f) => { const v = p.get(f.key); if (v) state[f.key] = f.kind === "multi" ? new Set(v.split(",")) : v; });
     rentMin = p.get("rmin") || ""; rentMax = p.get("rmax") || "";
     syncRangeInputs();
@@ -350,6 +362,7 @@
     const q = form.q.value.trim().toLowerCase();
     if (q && ![l.id, l.title, l.city, l.district, l.location, l.mrt, l.layout, l.type].join(" ").toLowerCase().includes(q)) return false;
     for (const k of AREA_FIELDS) if (form[k].value && l[k] !== form[k].value) return false;
+    if (state.district.size && !state.district.has(l.district)) return false;
     const t = total(l);
     if (rentMin && !(t >= Number(rentMin))) return false;
     if (rentMax && !(t <= Number(rentMax))) return false;
@@ -420,7 +433,9 @@
       b.setAttribute("aria-pressed", String(on));
     });
     const setBtn = (sel, label, text) => { const b = $(sel); b.textContent = text || label; b.classList.toggle("on", !!text); };
-    setBtn('.pop[data-pop="area"] > .pop-btn', "區域", form.district.value || form.mrt.value || (form.city.closest(".field").hidden ? "" : form.city.value));
+    const ds = [...state.district];
+    const distText = ds.length > 1 ? `${ds[0]}等 ${ds.length} 區` : ds[0] || "";
+    setBtn('.pop[data-pop="area"] > .pop-btn', "區域", distText || form.mrt.value || (form.city.closest(".field").hidden ? "" : form.city.value));
     FILTERS.filter((f) => f.main).forEach((f) => {
       let text = "";
       if (f.key === "rent" && (rentMin || rentMax)) text = `${rentMin ? money(rentMin) : 0}–${rentMax ? money(rentMax) : "不限"} 元`;
@@ -434,6 +449,7 @@
     const tags = [];
     const add = (key, label) => tags.push(`<button type="button" class="active-tag" data-clear="${esc(key)}" aria-label="移除條件 ${esc(label)}">${esc(label)}<span aria-hidden="true">×</span></button>`);
     ["q", ...AREA_FIELDS].forEach((k) => form[k].value && !(k === "city" && form.city.closest(".field").hidden) && add(k, form[k].value));
+    state.district.forEach((d) => add(`district|${d}`, d));
     if (rentMin || rentMax) add("rentRange", `月付 ${rentMin || 0}–${rentMax || "不限"} 元`);
     FILTERS.forEach((f) => {
       const s = state[f.key];
