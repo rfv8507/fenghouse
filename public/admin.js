@@ -83,9 +83,19 @@
   // 只有「上架中」的物件出錯才算需要修正（下架的不會出現在網站上）
   const needsFix = (l) => l.status === PUBLIC && l.problems.some((p) => !p.startsWith("待確認"));
   const isPending = (l) => l.status === PUBLIC && l.problems.some((p) => p.startsWith("待確認"));
+  // 上架天數：用上架日期算（沒有就用建立日期），台灣時間
+  const todayTW = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
+  const daysListed = (l) => {
+    const d = l.listedAt || (l.createdAt || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    return Math.max(0, Math.round((Date.parse(todayTW()) - Date.parse(d)) / 864e5));
+  };
+  const STALE_DAYS = 60;
+  const isStale = (l) => l.status === PUBLIC && daysListed(l) >= STALE_DAYS;
   const TABS = [
     ["all", "全部", () => true],
     ["on", "上架中", (l) => l.status === PUBLIC],
+    ["old", `上架超過 ${STALE_DAYS} 天`, isStale],
     ["off", "已下架", (l) => l.status !== PUBLIC],
     ["fix", "上架中需修正", needsFix],
     ["ask", "上架中待確認", isPending],
@@ -188,31 +198,78 @@
   const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function renderInq(data) {
     inq = data;
-    // 還沒設定 Tally 通知、也沒有任何需求時，不顯示這一區
-    $("#inq-box").hidden = !data.configured && !data.inquiries.length;
+    // 可以手動新增客人需求，所以這一區一直顯示
+    $("#inq-box").hidden = false;
     $("#inq-webhook").textContent = data.webhookUrl;
     const open = data.inquiries.filter((q) => !["已成交", "已結案"].includes(q.status)).length;
-    $("#inq-status").innerHTML = !data.configured
-      ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 TALLY_SIGNING_SECRET，並在 Tally 設定 Webhook`
-      : `共 ${data.inquiries.length} 筆，處理中 ${open} 筆`;
+    $("#inq-status").innerHTML = `共 ${data.inquiries.length} 筆，處理中 ${open} 筆${data.configured ? "" : "（Tally 表單還沒接上，先用下面手動新增）"}`;
     $("#inq-list").innerHTML = data.inquiries.length ? data.inquiries.map((q) => `
       <details class="inq-row" data-inq="${esc(q.id)}">
-        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}</span>${q.member ? `<span class="tag">會員</span>` : ""}<span class="inq-st">${esc(q.status)}</span></summary>
-        <dl class="inq-ans">${q.answers.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}<small class="inq-crit">${esc(FZMatch.summary(FZMatch.parse(q.answers)) || "條件不足，無法配對")}</small></span>${q.member ? `<span class="tag">會員</span>` : ""}${matchBadge(q)}<span class="inq-st">${esc(q.status)}</span></summary>
+        ${matchList(q)}
+        <dl class="inq-ans">${q.answers.filter(([k]) => k !== "需求").map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
         <div class="inq-edit">
           <label>進度<select data-inq-status>${data.steps.map((s) => `<option ${s === q.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
+          <label class="grow">需求條件（可以補充或修改）<input data-inq-need value="${esc((q.answers.find(([k]) => k === "需求") || [])[1] || "")}" maxlength="300" placeholder="例如 西屯 2房 可貓 2萬5內"></label>
           <label class="grow">給客人的話（會員在網站上看得到）<input data-inq-msg value="${esc(q.message)}" maxlength="300" placeholder="例如：已幫你挑好 3 間，週六下午可以看房"></label>
           <button type="button" class="btn small primary" data-inq-save>儲存</button>
         </div>
       </details>`).join("") : `<p class="hint">還沒有收到需求表單。</p>`;
   }
+  // ---- 配對 ----
+  const CLOSED = ["已成交", "已結案"];
+  const matchesOf = (q) => { const c = FZMatch.parse(q.answers); return c.districts.length || c.budgetMax || c.rooms || c.needs.length ? FZMatch.top(c, listings, 5) : []; };
+  function matchBadge(q) {
+    if (CLOSED.includes(q.status)) return "";
+    const full = matchesOf(q).filter(({ m }) => m.full).length;
+    return full ? `<span class="tag ok">${full} 間完全符合</span>` : "";
+  }
+  function matchList(q) {
+    const list = matchesOf(q);
+    if (!list.length) return `<p class="hint inq-none">目前沒有接近的上架物件。</p>`;
+    return `<div class="inq-match"><p class="inq-mh">符合的物件<button type="button" class="link" data-inq-share>複製推薦訊息</button></p>
+      ${list.map(({ l, m }) => `<div class="inq-m">
+        <button type="button" class="r-id" data-edit="${esc(l.id)}">${esc(l.id)}</button>
+        <span class="inq-mt">${esc(l.title || "")}<small>${esc(l.district || "")}・每月 ${money(FZMatch.monthly(l))} 元</small></span>
+        <span class="inq-tags">${m.full ? `<span class="tag ok">完全符合</span>` : ""}${m.misses.map((x) => `<span class="tag ask">差在 ${esc(x)}</span>`).join("")}</span>
+        <a href="/#/${encodeURIComponent(l.id)}" target="_blank" rel="noopener">網站頁面</a>
+      </div>`).join("")}</div>`;
+  }
+  // 推薦訊息：物件名稱、月付、網站連結，複製後貼給客人
+  function shareText(q) {
+    const name = ((q.answers[0] || [])[1] || "").replace(/（沒填名字）/, "");
+    const all = matchesOf(q), full = all.filter(({ m }) => m.full);
+    const lines = (full.length ? full : all).map(({ l }) => `・${l.title}（${l.district}，每月 ${money(FZMatch.monthly(l))} 元）\n  ${location.origin}/#/${encodeURIComponent(l.id)}`);
+    return `${name ? `${name}您好，` : "您好，"}依照您的需求，幫您挑了這幾間：\n${lines.join("\n")}\n有喜歡的跟我說，幫您約看房時間！`;
+  }
+  $("#inq-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target), btn = e.submitter; btn.disabled = true;
+    try {
+      const { inquiry } = await api("inquiries", { method: "POST", body: JSON.stringify({ name: fd.get("name"), need: fd.get("need") }) });
+      e.target.reset();
+      renderInq(await api("inquiries"));
+      const row = $(`[data-inq="${CSS.escape(inquiry.id)}"]`); if (row) { row.open = true; row.scrollIntoView({ block: "nearest" }); }
+      toast("已新增，下面列出符合的物件");
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
+
   $("#inq-list").addEventListener("click", async (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { openEditor(listings.find((l) => l.id === ed.dataset.edit)); return; }
+    const sh = e.target.closest("[data-inq-share]");
+    if (sh) {
+      const q = inq.inquiries.find((x) => x.id === sh.closest("[data-inq]").dataset.inq);
+      try { await navigator.clipboard.writeText(shareText(q)); toast("推薦訊息已複製，貼到 LINE 給客人"); } catch { toast("無法複製", true); }
+      return;
+    }
     const b = e.target.closest("[data-inq-save]");
     if (!b) return;
     const row = b.closest("[data-inq]");
     b.disabled = true;
     try {
-      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value }) });
+      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value, need: $("[data-inq-need]", row).value }) });
       renderInq(await api("inquiries"));
       const again = $(`[data-inq="${CSS.escape(row.dataset.inq)}"]`); if (again) again.open = true;
     } catch (err) { b.disabled = false; b.textContent = "儲存失敗，再按一次"; b.title = err.message; }
@@ -261,7 +318,7 @@
       <button type="button" class="thumb" data-edit="${esc(l.id)}" aria-label="編輯 ${esc(l.title || l.id)}">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span>沒有照片</span>`}</button>
       <div class="r-main">
         <button type="button" class="r-title" data-edit="${esc(l.id)}">${esc(l.title || "（沒有標題）")}</button>
-        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}</p>
+        <p class="r-sub"><span class="r-id">${esc(l.id)}</span>${esc([l.district, l.layout, l.sizePing ? `${l.sizePing} 坪` : ""].filter(Boolean).join("，"))}${l.status === PUBLIC && daysListed(l) != null ? `<span class="r-days${isStale(l) ? " old" : ""}" title="上架日期 ${esc(l.listedAt || "")}">上架 ${daysListed(l)} 天</span>` : ""}</p>
       </div>
       <p class="r-price">${money(monthly)}<small> 元</small></p>
       <p class="r-views" title="手機 ${fmt(vw.mobile)} 次，電腦 ${fmt(vw.desktop)} 次">${fmt(vw.mobile + vw.desktop)}<small> 次</small></p>
@@ -310,18 +367,23 @@
     });
   }
 
-  function openEditor(l) {
+  // tpl：從某間複製成新物件（照片不複製，因為刪除或移除照片時檔案會一起刪掉）
+  function openEditor(l, tpl) {
     editing = l || {};
     const isNew = !l;
+    dupOk = false;
     f.reset();
-    $("#ed-title").textContent = isNew ? "新增物件" : `編輯 ${l.id}`;
+    $("#ed-title").textContent = tpl ? `新增物件（從 ${tpl.id} 複製）` : isNew ? "新增物件" : `編輯 ${l.id}`;
+    $("#ed-copy").hidden = isNew;
+    $("#ed-text").hidden = isNew;
     $("#ed-view").hidden = isNew;
     $("#ed-view").href = isNew ? "#" : `/#/${encodeURIComponent(l.id)}`;
     $("#ed-danger").hidden = isNew;
     $("#ed-delete-confirm").hidden = true; $("#ed-delete").hidden = false;
     $("#ed-error").textContent = "";
     f.elements.namedItem("id").readOnly = !isNew;
-    const v = { city: "台中市", status: PUBLIC, listedAt: new Date().toISOString().slice(0, 10), ...editing };
+    const base = tpl ? { ...tpl, id: "", photos: [], status: PUBLIC, listedAt: todayTW() } : editing;
+    const v = { city: "台中市", status: PUBLIC, listedAt: todayTW(), ...base };
     for (const el of f.elements) {
       if (!el.name || el.type === "file") continue;
       if (el.type === "checkbox" && el.name === "rooftop") el.checked = !!v.rooftop;
@@ -334,8 +396,9 @@
     photos = [...(v.photos || [])];
     renderPhotos();
     updateProblems();
-    dirty = false;
-    dlg.showModal();
+    dirty = !!tpl;
+    if (tpl) { $("#ed-error").textContent = "照片沒有一起複製，請重新加入這間的照片。"; }
+    if (!dlg.open) dlg.showModal();
     dlg.querySelector(".ed-body").scrollTop = 0;
   }
 
@@ -351,6 +414,20 @@
     return out;
   }
 
+  // ---- 查重：新增物件時，同一間（記事本原文的完整地址＋租金，或 地址路段＋租金＋樓層＋坪數 都一樣）先提醒 ----
+  const norm = (s) => String(s ?? "").replace(/\s+/g, "").replace(/臺/g, "台");
+  const fullAddr = (l) => { const m = /地址\s*[:：]\s*([^\n]+)/.exec(l.note || ""); return m ? norm(m[1]) : ""; };
+  const same = (a, b) => norm(a) !== "" && norm(a) === norm(b);
+  function dupsOf(l) {
+    if (!(Number(l.rent) > 0)) return [];
+    const fa = fullAddr(l);
+    return listings.filter((x) => x.id !== editing?.id && Number(x.rent) === Number(l.rent) && (
+      (fa && fa === fullAddr(x)) ||
+      (same(x.address, l.address) && same(x.floor, l.floor) && same(x.sizePing, l.sizePing))
+    ));
+  }
+  let dupOk = false; // 看過重複提醒、確定不是同一間
+
   // 和伺服器同一套檢查，邊改邊看
   function problemsOf(l) {
     const out = [];
@@ -363,13 +440,15 @@
     return out;
   }
   function updateProblems() {
-    const p = problemsOf(collect());
+    const cur = collect();
+    const p = problemsOf(cur);
+    if (!editing.id) dupsOf(cur).forEach((d) => p.unshift(`可能重複：${d.id} ${d.title || ""}（${d.status}）`));
     const box = $("#ed-problems");
     box.hidden = !p.length;
     box.innerHTML = p.map((m) => `<span class="tag ${m.startsWith("待確認") ? "ask" : "bad"}">${esc(m)}</span>`).join("");
   }
-  f.addEventListener("input", () => { dirty = true; updateProblems(); });
-  f.addEventListener("change", () => { dirty = true; updateProblems(); });
+  f.addEventListener("input", () => { dirty = true; dupOk = false; updateProblems(); });
+  f.addEventListener("change", () => { dirty = true; dupOk = false; updateProblems(); });
 
   function close() {
     if (dirty && !$("#ed-close-warn")) {
@@ -391,6 +470,12 @@
     e.preventDefault();
     const body = collect();
     const isNew = !editing.id;
+    const dups = isNew ? dupsOf(body) : [];
+    if (dups.length && !dupOk) {
+      dupOk = true;
+      $("#ed-error").innerHTML = `這間可能已經有了：${dups.map((d) => `<button type="button" class="link" data-open-dup="${esc(d.id)}">${esc(d.id)}</button>`).join("、")}。確定不是同一間，再按一次「儲存」。`;
+      return;
+    }
     const btn = $("#ed-save"); btn.disabled = true; btn.textContent = "儲存中…";
     $("#ed-error").textContent = "";
     try {
@@ -403,6 +488,54 @@
       toast(isNew ? `已新增 ${listing.id}` : `${listing.id} 已儲存，網站同步更新`);
     } catch (err) { $("#ed-error").textContent = err.message; }
     btn.disabled = false; btn.textContent = "儲存";
+  });
+
+  // ---- 文案產生器：用網站上公開的資料（已經拿掉地址），所以只有上架中的物件能產生 ----
+  const wr = { l: null, p: "ig", v: 0 };
+  const WR_HINT = {
+    ig: "IG 貼文：可以直接貼到貼文說明，標籤在最後面。",
+    threads: "脆每篇最多 500 字、只能放一個主題標籤，所以這版比較短。",
+    591: "591 版本沒有放網址和標籤，聯絡方式請用 591 的欄位。",
+  };
+  function wrRender() {
+    const cfg = window.SITE_CONFIG || {};
+    const t = FZCopy.make(wr.l, wr.p, wr.v, { link: `${location.origin}/#/${encodeURIComponent(wr.l.id)}`, lineId: cfg.lineId, phone: cfg.phone });
+    $("#wr-text").value = t;
+    $("#wr-hint").textContent = WR_HINT[wr.p];
+    $$("[data-wr]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.wr === wr.p)));
+    wrCount();
+  }
+  function wrCount() {
+    const len = [...$("#wr-text").value].length, over = wr.p === "threads" && len > 500;
+    $("#wr-count").textContent = `${len} 字${over ? "，超過脆的 500 字上限，請刪一些" : ""}`;
+    $("#wr-count").classList.toggle("t-bad", over);
+  }
+  async function openWriter(id) {
+    let pub;
+    try { pub = (await fetch("/api/listings", { cache: "no-store" }).then((r) => r.json())).listings.find((x) => x.id === id); } catch {}
+    if (!pub) { toast("這間要先存成「上架」，網站上看得到才能產生文案", true); return; }
+    Object.assign(wr, { l: pub, v: 0 });
+    $("#wr-title").textContent = `產生文案・${pub.id} ${pub.title || ""}`;
+    wrRender();
+    $("#writer").showModal();
+  }
+  $("#ed-text").addEventListener("click", () => openWriter(editing.id));
+  $("#writer").addEventListener("click", async (e) => {
+    const tabBtn = e.target.closest("[data-wr]");
+    if (tabBtn) { wr.p = tabBtn.dataset.wr; wrRender(); return; }
+    if (e.target.closest("[data-wr-close]") || e.target === $("#writer")) { $("#writer").close(); return; }
+    if (e.target.closest("#wr-hook")) { wr.v = (wr.v + 1) % FZCopy.hookCount; wrRender(); return; }
+    if (e.target.closest("#wr-copy")) {
+      try { await navigator.clipboard.writeText($("#wr-text").value); toast("文案已複製"); }
+      catch { $("#wr-text").select(); toast("請按 Ctrl+C（手機長按）複製", true); }
+    }
+  });
+  $("#wr-text").addEventListener("input", wrCount);
+
+  $("#ed-copy").addEventListener("click", () => { const src = { ...collect(), id: editing.id }; openEditor(null, src); });
+  $("#ed-error").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-open-dup]");
+    if (b) window.open(`/#/${encodeURIComponent(b.dataset.openDup)}`, "_blank", "noopener");
   });
 
   $("#ed-delete").addEventListener("click", () => { $("#ed-delete").hidden = true; $("#ed-delete-confirm").hidden = false; });

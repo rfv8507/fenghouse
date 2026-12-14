@@ -4,6 +4,8 @@ import { publicTitle, autoLocation, hasRoad, stripPrivate } from "./parse.js";
 import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
+import "../public/match.js"; // 找房需求配對（和後台共用，設定 globalThis.FZMatch）
+const FZ = globalThis.FZMatch;
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
@@ -125,8 +127,23 @@ async function nextId(env) {
   return `A${next}`;
 }
 
-// 新增、更新物件（後台和 LINE 小幫手共用）
-async function createListing(env, body, status, wantedId) {
+// ---------- 新物件上架時，配對客人需求並用 LINE 通知 ----------
+// 只通知「完全符合」且有寫區域或預算的需求；同一間每天最多通知一次（LINE 免費方案每月則數有限）
+async function notifyMatches(env, listing, opts = {}) {
+  if (opts.quiet || !listing || listing.status !== PUBLIC_STATUS) return;
+  try {
+    const { results } = await env.DB.prepare("SELECT id, answers FROM inquiries WHERE status NOT IN ('已成交', '已結案')").all();
+    const hits = results.map((r) => FZ.parse(JSON.parse(r.answers || "[]")))
+      .filter((c) => (c.districts.length || c.budgetMax) && FZ.match(c, listing).full);
+    if (!hits.length || (await stGet(env, `match:${listing.id}`))) return;
+    await stPut(env, `match:${listing.id}`, "1", 86400);
+    const who = hits.slice(0, 10).map((c) => `・${c.name || "（沒填名字）"}：${FZ.summary(c)}`).join("\n");
+    await pushToAdmins(env, `🏠 ${listing.id} ${listing.title || ""}（${listing.district || ""}，每月 ${FZ.monthly(listing).toLocaleString("zh-TW")} 元）符合 ${hits.length} 位客人的需求：\n${who}${hits.length > 10 ? "\n…" : ""}\n\n到後台「客人需求」看配對`);
+  } catch (err) { console.error("notifyMatches", err); }
+}
+
+// 新增、更新物件（後台和 LINE 小幫手共用）。opts.quiet：大量匯入時不發配對通知
+async function createListing(env, body, status, wantedId, opts = {}) {
   const id = String(wantedId || "").trim().toUpperCase() || (await nextId(env));
   if (!/^[\w-]{1,20}$/.test(id)) throw httpError(400, "物件編號只能用英文、數字與 -");
   // 狀態寫錯時不要默默當成「上架」，直接拒絕（空白才當上架）
@@ -135,7 +152,9 @@ async function createListing(env, body, status, wantedId) {
   const now = new Date().toISOString();
   await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
     .bind(id, JSON.stringify(clean(body)), STATUSES.includes(status) ? status : PUBLIC_STATUS, now, now).run();
-  return readOne(env, id);
+  const l = await readOne(env, id);
+  await notifyMatches(env, l, opts);
+  return l;
 }
 async function saveListing(env, id, body, status) {
   const existing = await readOne(env, id);
@@ -147,10 +166,14 @@ async function saveListing(env, id, body, status) {
   await env.DB.prepare("UPDATE listings SET data = ?, status = ?, updated_at = ? WHERE id = ?")
     .bind(JSON.stringify(data), STATUSES.includes(status) ? status : existing.status, new Date().toISOString(), id).run();
   await Promise.all(removed.map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
-  return readOne(env, id);
+  const l = await readOne(env, id);
+  if (existing.status !== PUBLIC_STATUS) await notifyMatches(env, l);
+  return l;
 }
 async function setStatus(env, id, status) {
+  const before = status === PUBLIC_STATUS ? await readOne(env, id) : null;
   await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, new Date().toISOString(), id).run();
+  if (before && before.status !== PUBLIC_STATUS) await notifyMatches(env, { ...before, status });
 }
 // 一次加一張照片（多張同時傳進來也不會互相蓋掉）。回傳目前張數；已滿則回傳 null
 async function appendPhoto(env, id, url, max) {
@@ -269,7 +292,9 @@ async function admin(request, env, path) {
 
   if (path === "listings" && method === "POST") {
     const body = await request.json();
-    return json({ ok: true, listing: await createListing(env, body, body.status, body.id) }, 201);
+    // 匯入工具大量新增時帶 x-fz-bulk: 1，不發配對通知
+    const quiet = request.headers.get("x-fz-bulk") === "1";
+    return json({ ok: true, listing: await createListing(env, body, body.status, body.id, { quiet }) }, 201);
   }
 
   const m = path.match(/^listings\/([\w-]+)(\/status)?$/);
@@ -282,7 +307,9 @@ async function admin(request, env, path) {
       const { status } = await request.json();
       if (!STATUSES.includes(status)) return json({ error: `狀態必須是：${STATUSES.join("、")}` }, 400);
       await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, now, id).run();
-      return json({ ok: true, listing: await readOne(env, id) });
+      const l = await readOne(env, id);
+      if (existing.status !== PUBLIC_STATUS) await notifyMatches(env, l);
+      return json({ ok: true, listing: l });
     }
     if (!m[2] && method === "PUT") {
       const body = await request.json();

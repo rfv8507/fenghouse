@@ -77,9 +77,15 @@
 
       <section class="inq-box" id="inq-box" hidden>
         <div class="line-head">
-          <h2>找房需求</h2>
+          <h2>客人需求・自動配對</h2>
           <p id="inq-status" class="line-status"></p>
         </div>
+        <form id="inq-add" class="inq-add">
+          <label>客人<input name="name" maxlength="40" placeholder="例如 陳小姐"></label>
+          <label class="grow">需求條件（一句話就好）<input name="need" maxlength="300" placeholder="例如 西屯 北屯 2房 可貓 租補 2萬5內" required></label>
+          <button type="submit" class="btn small primary">新增並配對</button>
+        </form>
+        <p class="hint">會依區域、預算（含管理費，多 10% 內也算）、房數、寵物、租補、入籍、車位找上架中的物件。之後有新物件上架並且完全符合，LINE 小幫手會通知你。</p>
         <div id="inq-list"></div>
         <details class="line-setup">
           <summary>設定資料</summary>
@@ -109,6 +115,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
         </button>
         <h2 id="ed-title">編輯物件</h2>
+        <button type="button" class="btn small" id="ed-text">產生文案</button>
+        <button type="button" class="btn small" id="ed-copy">複製成新物件</button>
         <a id="ed-view" href="#" target="_blank" rel="noopener">網站上的頁面</a>
       </header>
       <div class="ed-body">
@@ -210,9 +218,38 @@
     </form>
   </dialog>
 
+  <!-- 文案產生器 -->
+  <dialog id="writer" class="writer">
+    <div class="wr-in">
+      <header class="ed-head">
+        <button type="button" class="icon-btn" data-wr-close aria-label="關閉">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+        </button>
+        <h2 id="wr-title">產生文案</h2>
+      </header>
+      <div class="wr-body">
+        <div class="wr-tabs" role="tablist">
+          <button type="button" role="tab" data-wr="ig" aria-selected="true">IG</button>
+          <button type="button" role="tab" data-wr="threads">脆 Threads</button>
+          <button type="button" role="tab" data-wr="591">591</button>
+        </div>
+        <p class="hint" id="wr-hint"></p>
+        <textarea id="wr-text" rows="16" spellcheck="false" aria-label="文案內容"></textarea>
+        <p class="wr-count" id="wr-count"></p>
+      </div>
+      <footer class="wr-foot">
+        <button type="button" class="btn small" id="wr-hook">換一個開頭</button>
+        <button type="button" class="btn primary" id="wr-copy">複製文案</button>
+      </footer>
+    </div>
+  </dialog>
+
   <datalist id="districts"></datalist>
   <datalist id="mrts"></datalist>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="match.js"></script>
+  <script src="copywriter.js"></script>
   <script src="admin.js"></script>
 </body>
 </html>
