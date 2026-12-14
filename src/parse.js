@@ -162,6 +162,8 @@ export function parseListingText(raw, opts = {}) {
     // 「租金：1A:11800」下一行「1B:12500」：多間不同價，接在租金後面
     if (lastKey === "rent" && /^[A-Za-z\d]{1,4}\s*:\s*\d[\d,]*\s*元?$/.test(line)) { explicit.rent += "、" + line; continue; }
     if (key) explicit[key] = kv[2].trim();
+    // 沒寫「附加設備：」但整行是「全勾…」或「只勾…」，也當成設備欄位（只勾＝真的只有那些）
+    else if (!explicit.equipment && /^(全勾|只勾)/.test(line)) explicit.equipment = line;
     else body.push(line);
     lastKey = key;
   }
@@ -355,12 +357,15 @@ export function parseListingText(raw, opts = {}) {
     if (hit) features.add(hit[0]);
   }
   if (e.equipment) {
-    // 「全勾 除網路，第四台」＝全部都有，除了網路和第四台；「什麼都沒有」＝沒有
+    // 「全勾 除網路，第四台」＝全部都有，除了網路和第四台；「只勾冷氣、床」＝只有冷氣和床；「什麼都沒有」＝沒有
     equipment.clear();
     const v = e.equipment;
     if (/全勾|全配|全部|都有|齊全/.test(v)) {
       const except = v.split(/除|不含|沒有/).slice(1).join(" ");
       for (const [n, re] of EQUIPMENT) if (!re.test(except)) equipment.add(n);
+    } else if (/只勾|只有|僅有|只附/.test(v)) {
+      const only = v.split(/其他|其餘|以外/)[0];
+      for (const [n, re] of EQUIPMENT) if (judge(only, re) === "yes") equipment.add(n);
     } else if (!/沒有|無/.test(v) || /\S{2,}[,、]/.test(v)) {
       for (const [n, re] of EQUIPMENT) if (judge(v, re) === "yes") equipment.add(n);
     }
