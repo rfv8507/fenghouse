@@ -178,8 +178,8 @@ export function parseListingText(raw, opts = {}) {
     DISTRICTS.filter((x) => x.length === 3).find((x) => new RegExp(x.slice(0, 2) + "(?![路街大區])").test(all));
   if (d) out.district = d;
 
-  // 地址
-  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?(?:\s*\d+\s*(?:樓|F)(?:\s*之\s*\d+)?)?/i);
+  // 地址（「數字-數字」照原樣保留：號前面是「幾之幾號」，號或樓後面是「幾樓之幾」）
+  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:\s*[-之]\s*\d+)?號(?:\s*\d{1,2}\s*-\s*\d+(?![\d樓F號]))?)?(?:\s*\d+\s*(?:樓|F)(?:\s*[-之]\s*\d+)?)?/i);
   if (addr) out.address = addr[0].replace(/^臺中市/, "台中市");
 
   // 格局、類型
@@ -324,7 +324,7 @@ export function parseListingText(raw, opts = {}) {
   }
   // 沒寫所在樓層時，從地址的「5樓」補
   if (!out.floor) {
-    const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
+    const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓|-\s*\d)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
     if (f) out.floor = Number(f[1]);
   }
   if (out.floor && out.totalFloors && out.floor > out.totalFloors) out.rooftop = true;
