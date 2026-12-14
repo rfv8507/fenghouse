@@ -27,11 +27,12 @@ const FEATURES = [
 const EQUIPMENT = [
   ["冷氣", /冷氣/], ["洗衣機", /洗衣機/], ["冰箱", /冰箱/], ["熱水器", /熱水器/], ["天然瓦斯", /天然氣|天然瓦斯/],
   ["網路", /網路|wifi|wi-fi/i], ["床", /床(?!頭)/], ["衣櫃", /衣櫃|衣櫥/], ["沙發", /沙發/], ["第四台", /第四台/],
+  ["電視", /(?<!有線)電視(?!櫃|牆|台)/], ["桌椅", /桌椅|書桌|餐桌/],
 ];
 const INCLUDES = [["管理費", /管理費/], ["水費", /水/], ["電費", /電(?!梯)/], ["網路費", /網路|網/], ["瓦斯費", /瓦斯/], ["清潔費", /清潔/]];
 // 「車位」或「停車」開始，到逗號、句號或下一個欄位為止（括號內的月租也算進來）
 const PARK_SEG = /(?:(?:無|沒有|不含)\s*)?(?<!機)(?:車位|停車位?)[^,。;\n]*?(?:\([^)]*\)|(?=[,。;\n]|\s+(?:租金|管理費|可|不可|限|⚠)|$))/g;
-const STATUS_WORDS = ["上架", "自租下", "自住下", "禁上各大平台"];
+const STATUS_WORDS = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 
 const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 const toHalf = (s) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -93,7 +94,8 @@ function parseParking(line, out, warn) {
 
 function parseFloor(s, out) {
   let m = s.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)\s*(?:F|樓)?/);
-  if (m && Number(m[1]) <= Number(m[2]) + 1) { out.floor = Number(m[1]); out.totalFloors = Number(m[2]); return true; }
+  // 樓層比總樓層高＝頂樓加蓋
+  if (m) { out.floor = Number(m[1]); out.totalFloors = Number(m[2]); if (out.floor > out.totalFloors) out.rooftop = true; return true; }
   m = s.match(/(?:總樓層|共)\s*(\d+)\s*(?:F|樓|層)/);
   if (m) out.totalFloors = Number(m[1]);
   m = s.match(/(?:^|[^\d/])(\d{1,2})\s*(?:F|樓)(?!\s*\/)/);
@@ -160,6 +162,8 @@ export function parseListingText(raw, opts = {}) {
     // 「租金：1A:11800」下一行「1B:12500」：多間不同價，接在租金後面
     if (lastKey === "rent" && /^[A-Za-z\d]{1,4}\s*:\s*\d[\d,]*\s*元?$/.test(line)) { explicit.rent += "、" + line; continue; }
     if (key) explicit[key] = kv[2].trim();
+    // 沒寫「附加設備：」但整行是「全勾…」或「只勾…」，也當成設備欄位（只勾＝真的只有那些）
+    else if (!explicit.equipment && /^(全勾|只勾)/.test(line)) explicit.equipment = line;
     else body.push(line);
     lastKey = key;
   }
@@ -175,7 +179,7 @@ export function parseListingText(raw, opts = {}) {
   if (d) out.district = d;
 
   // 地址
-  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?/);
+  const addr = free.match(/(?:台中市|臺中市)?[一-龥]{0,3}區?[一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?(?:\s*\d+\s*(?:樓|F)(?:\s*之\s*\d+)?)?/i);
   if (addr) out.address = addr[0].replace(/^臺中市/, "台中市");
 
   // 格局、類型
@@ -273,7 +277,7 @@ export function parseListingText(raw, opts = {}) {
   // 網站上的介紹：只放特色、生活機能這類行（有「｜」分隔或 * 開頭）。
   // ⚠️ 注意事項常有帶看、東服等內部資訊，不放上網站（原文會留在內部備註）。
   for (const line of body) {
-    if (/^(⚠|※|❗|!|🧧)|東服|報客資|底價|代理人|鑰匙/.test(line)) continue;
+    if (/^(⚠|※|❗|!|🧧)|東服|報客資|底價|代理人|鑰匙|帶看|聯絡人|屋主|房東|電話|\d{4}-?\d{3}-?\d{3}/.test(line)) continue;
     if (/｜|\|/.test(line) || /^[*＊]/.test(line)) desc.push(line.replace(/^[*＊]\s*/, "").replace(/[｜|\s]+$/, ""));
   }
 
@@ -290,8 +294,8 @@ export function parseListingText(raw, opts = {}) {
   if (e.title) out.title = e.title;
   if (e.id) out.id = e.id.toUpperCase();
   if (e.address) out.address = e.address;
-  // 網站上的地址只到路段巷弄，門牌號碼和樓層不公開
-  if (out.address) out.address = out.address.replace(/(\d+(?:之\d+)?號|\d+樓).*$/, "").replace(/^臺中市/, "台中市");
+  // 地址只存在後台（不在網站公開欄位裡），所以保留完整的門牌、樓層、之幾，方便幫客人確認是哪一間
+  if (out.address) out.address = out.address.replace(/^臺中市/, "台中市");
   if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
   if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
   if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);
@@ -314,8 +318,7 @@ export function parseListingText(raw, opts = {}) {
     const v = e.totalFloors;
     const range = v.match(/(\d+)\s*[~～-]\s*(\d+)\s*\/\s*(\d+)/);
     const ab = v.match(/(\d+)\s*(?:F|樓)?\s*\/\s*(\d+)/);
-    if (range) { out.floor = Number(range[1]); out.totalFloors = Number(range[3]); }
-    else if (ab && Number(ab[1]) > Number(ab[2]) + 1) { out.floor = Number(ab[1]); delete out.totalFloors; warn.push(`總樓層寫「${v}」，看不出總共幾樓，只填了所在樓層 ${ab[1]} 樓`); }
+    if (range) { out.floor = Number(range[1]); out.totalFloors = Number(range[3]); out.floorText = `${range[1]}~${range[2]}`; }
     else if (ab) parseFloor(v, out);
     else out.totalFloors = Number(v.match(/\d+/)?.[0]) || "";
   }
@@ -324,7 +327,7 @@ export function parseListingText(raw, opts = {}) {
     const f = String(e.address || all).match(/號\s*(\d{1,2})\s*(?:F|樓)/i) || String(e.address || "").match(/(\d{1,2})\s*樓/);
     if (f) out.floor = Number(f[1]);
   }
-  if (out.floor && out.totalFloors && out.floor > out.totalFloors && /頂加|頂樓加蓋/.test(all)) delete out.totalFloors;
+  if (out.floor && out.totalFloors && out.floor > out.totalFloors) out.rooftop = true;
   if (e.rent) {
     // 「1A:11800、1B:12500」→ 取最低價，各間價格寫進介紹
     const units = [...e.rent.matchAll(/([A-Za-z\d]{1,4})\s*:\s*(\d[\d,]*)/g)].map((x) => [x[1], money(x[2])]).filter(([, n]) => n >= 1000);
@@ -354,12 +357,15 @@ export function parseListingText(raw, opts = {}) {
     if (hit) features.add(hit[0]);
   }
   if (e.equipment) {
-    // 「全勾 除網路，第四台」＝全部都有，除了網路和第四台；「什麼都沒有」＝沒有
+    // 「全勾 除網路，第四台」＝全部都有，除了網路和第四台；「只勾冷氣、床」＝只有冷氣和床；「什麼都沒有」＝沒有
     equipment.clear();
     const v = e.equipment;
     if (/全勾|全配|全部|都有|齊全/.test(v)) {
       const except = v.split(/除|不含|沒有/).slice(1).join(" ");
       for (const [n, re] of EQUIPMENT) if (!re.test(except)) equipment.add(n);
+    } else if (/只勾|只有|僅有|只附/.test(v)) {
+      const only = v.split(/其他|其餘|以外/)[0];
+      for (const [n, re] of EQUIPMENT) if (judge(only, re) === "yes") equipment.add(n);
     } else if (!/沒有|無/.test(v) || /\S{2,}[,、]/.test(v)) {
       for (const [n, re] of EQUIPMENT) if (judge(v, re) === "yes") equipment.add(n);
     }
@@ -380,8 +386,11 @@ export function parseListingText(raw, opts = {}) {
   }
   if (e.community) {
     // 房號只寫「無」或房間號（401、4A、1A、1B）時不是社區名，不當標題
-    const name = e.community.replace(/\(.*$/, "").trim();
-    if (name && !/^(無|沒有|-)$|^[\dA-Za-z\s,、\-~]+$/.test(name) && !out.title) out.title = [name, out.layout || (out.type === "其他" ? rawType : out.type)].filter(Boolean).join(" ");
+    const name = communityName(e.community);
+    if (name) {
+      out.community = name;
+      if (!out.title) out.title = [name, out.layout || (out.type === "其他" ? rawType : out.type)].filter(Boolean).join(" ");
+    }
   }
   const yes = (v) => /可|有|ok|yes|✓/i.test(v) && !/不可|不行|沒有|無|no|×/i.test(v);
   const no = (v) => /不可|不行|沒有|無|no|×/i.test(v);
@@ -395,12 +404,12 @@ export function parseListingText(raw, opts = {}) {
     if (e[k] && /含|包/.test(e[k])) includes.add(f);
   }
   if (e.facilities) desc.push(`公設：${e.facilities}`);
-  if (e.traffic) desc.push(`交通：${e.traffic}`);
+  if (e.traffic) { desc.push(`交通：${e.traffic}`); out.landmark = landmarkFrom(e.traffic); }
   if (e.facing && !/待/.test(e.facing)) desc.push(`座向：${e.facing}`);
   if (e.built && !/待/.test(e.built)) desc.push(`完工日期：${e.built}`);
   if (e.garbage && /^有/.test(e.garbage)) desc.push("垃圾代收：有");
   if (e.description) desc.unshift(e.description);
-  if (desc.length) out.description = desc.join("\n");
+  if (desc.length) out.description = stripPrivate(desc.join("\n"));
   if (e.note) out.note = e.note;
   if (e.landlord) out.landlord = e.landlord;
   if (/🈲\s*上?\s*各大平台|禁上各大平台/.test(rawLines.join("\n"))) out.status = "禁上各大平台";
@@ -415,14 +424,68 @@ export function parseListingText(raw, opts = {}) {
   if (pending.size) out.pending = [...pending];
   if (equipment.size) out.equipment = [...equipment];
   if (includes.size) out.includes = [...includes];
-  if (out.floor && out.totalFloors && out.floor > out.totalFloors) warn.push(`樓層 ${out.floor} 比總樓層 ${out.totalFloors} 還高，請確認`);
 
+  // 標題含路名（例如【西屯區環中路】）就不用，改用社區名稱、地標或交通
+  if (out.title && hasRoad(out.title)) delete out.title;
+  const loc = autoLocation(out);
+  if (loc) out.location = loc;
   return { fields: out, warnings: warn };
 }
 
-// 沒寫標題時自動產生，例如「西屯區 電梯大樓 2房2廳1衛」
+// ---------- 不能公開的內部資訊：帶看方式、鑰匙、密碼、房東屋主、電話、同業代號 ----------
+export const PRIVATE_LINE = /帶看|看屋方式|看房方式|鑰匙|密碼|門禁|磁扣|感應扣|房東|屋主|代管|聯絡|電話|手機|東服|報客資|底價|代理人|社宅|進件|業務|同行|同業|紅包|有賴|開發[:：]|先生|小姐|太太|女士|line\s*id|有\s*[|｜]?\s*l?ine|0\d[\d\s-]{7,}|\d{8,}/i;
+export const stripPrivate = (text) => String(text || "").split("\n").filter((x) => !PRIVATE_LINE.test(x) && !/^[\s|｜人$]*$/.test(x)).join("\n").trim();
+
+// ---------- 標題與位置：網站上不出現路名，最多到行政區 ----------
+// 規則：有社區名稱用社區名稱；沒有就用最近的地標或交通站點；再沒有就用行政區加物件優點
+// 房號只寫「無」或房間號（401、4A、1A、1B）時不是社區名
+export function communityName(raw) {
+  const name = String(raw || "").replace(/[(（].*$/, "").replace(/\s*\d+\s*號.*$/, "").replace(/\s*\d+\s*(?:F|樓)(?:之\s*\d+)?.*$/i, "").trim();
+  if (!name || name.length > 20) return "";
+  if (/^(無|沒有|-|待確認|待補)$|^[\dA-Za-z\s,、.\-~]+(?:室|房|號|F)?$/i.test(name)) return "";
+  if (/左|右|門|邊|出電梯|上樓|樓梯/.test(name) || hasRoad(name)) return "";
+  return name;
+}
+export const isCommunity = (name) => !!communityName(name);
+// 有沒有路名（○○路、○○街、○○大道、○段、○巷、○號）
+export const hasRoad = (s) => {
+  const t = String(s || "").replace(/商店街|老街|步行街|美食街|徒步街|網路|路易|鐵路|一路|路線/g, "");
+  return /[\u4e00-\u9fa5](?:路|街|大道)(?!商圈|夜市|口)/.test(t) || /\d+\s*(?:巷|弄|號(?![樓棟館]))/.test(t);
+};
+// 網站上的標題：拿掉門牌、樓層；有路名或像房間指引（左邊、那扇門）就重新產生
+export function publicTitle(l) {
+  let t = String(l.title || "").replace(/\s*\d+\s*號(?![樓棟館])/g, "").replace(/\s*\d+\s*(?:F|樓)(?:之\s*\d+)?/gi, "").replace(/\s{2,}/g, " ").trim();
+  if (!t || hasRoad(t) || /左|右邊|那扇門|出電梯/.test(t) || /^[\dA-Za-z\s,、.\-~]+(?:室)?\s/.test(t)) t = autoTitle(l);
+  return t;
+}
+// 從「交通」那一行抓出地標：「廣三SOGO走路2分鐘」→ 廣三SOGO、「捷運文心中清站/步行1分鐘」→ 捷運文心中清站
+export function landmarkFrom(text) {
+  for (let seg of String(text || "").split(/[|｜,，、;；\n]+/)) {
+    seg = seg.replace(/^\s*(?:鄰近)?交通[^:：]*[:：]/, "").trim().replace(/^(?:近|鄰近|靠近|距離?|離|步行到|走路到)/, "").trim();
+    seg = seg.split(/[\/／(（]|走路|步行|徒步|騎車|機車|開車|汽車|車程|大約|約|\d+\s*(?:分|min|公里|km|公尺|米|m\b)|附近|旁邊?|很近|周邊/i)[0].replace(/[\d\s]+$/, "").trim();
+    if (seg.length < 2 || seg.length > 14) continue;
+    if (/交通便利|生活機能|方便|^無$|^待|^近$|^有$/.test(seg)) continue;
+    if (/(?:路|街|大道|段|巷|弄)$/.test(seg) || (/號$/.test(seg) && !/^國道/.test(seg))) continue;
+    return seg;
+  }
+  return "";
+}
+const mrtName = (m) => (m ? `捷運${String(m).replace(/^捷運/, "").replace(/站?$/, "站")}` : "");
+// 網站上的「位置」：社區名稱 → 近地標 → 近捷運站（不放路名，行政區另外顯示）
+export function autoLocation(l) {
+  if (communityName(l.community)) return communityName(l.community);
+  const lm = l.landmark || landmarkFrom(String(l.description || "").match(/^交通[:：](.*)$/m)?.[1]);
+  if (lm) return `近${lm}`;
+  if (l.mrt) return `近${mrtName(l.mrt)}`;
+  return "";
+}
+const ADVANTAGES = ["可養寵物", "可養貓", "近捷運", "有電梯", "可開伙", "有陽台", "可申請租補", "可入籍", "高樓層", "免服務費"];
+// 沒寫標題時自動產生，例如「中港晶華大樓 2房1廳1衛」、「近廣三SOGO 分租套房」、「北區 可養寵物 透天分租套房」
 export function autoTitle(l) {
-  const road = String(l.address || "").replace(/^台中市/, "").replace(l.district || "\u0000", "").match(/^[\u4e00-\u9fa5]+?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?/)?.[0] || "";
-  const kind = l.type === "整層住家" || !l.type ? l.layout || l.type : l.type;
-  return [`${l.district || ""}${road}`, l.building === "透天厝" ? "透天" : "", kind].filter(Boolean).join(" ");
+  const kind = l.type === "整層住家" || !l.type ? l.layout || l.type || "" : l.type;
+  if (communityName(l.community)) return [communityName(l.community), kind].filter(Boolean).join(" ");
+  const loc = autoLocation(l);
+  if (loc) return [loc, kind].filter(Boolean).join(" ");
+  const adv = ADVANTAGES.find((x) => (l.features || []).includes(x)) || (l.parking ? "含車位" : "");
+  return [l.district || "", adv, `${l.building === "透天厝" ? "透天" : ""}${kind}`].filter(Boolean).join(" ");
 }

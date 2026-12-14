@@ -8,7 +8,7 @@
 
 ## 物件狀態
 - `上架`：網站上顯示
-- `自租下`、`自住下`、`禁上各大平台`：網站上不顯示（不會依時間自動下架）
+- `自租下`、`自住下`、`禁上各大平台`、`不合作`、`暫不行銷`：網站上不顯示（不會依時間自動下架）
 
 ## 車位
 - `parking`：平面式、機械式上層、機械式下層、機械式平移，空白＝沒有車位
@@ -22,6 +22,13 @@
 - 每天 03:00 檢查，有需要修正的物件會用 LINE 通知（只有「待確認」不通知）
 - 只有綁定過的 LINE 帳號能用（後台「產生綁定碼」），其他人的訊息不回應
 - 需要祕密變數 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`；Webhook 網址是 `/api/line/webhook`
+
+## pages.dev 網址（沒有帳號名稱的免費網址）
+`pages-shell/` 是一個 Cloudflare Pages 外殼，只把請求交給 fenghouse Worker：
+1. Workers & Pages → 建立 → Pages → 上傳資產，專案名稱取 `fenghouse`，上傳 `pages-shell` 資料夾（或 zip）
+2. Pages 專案 Settings → Bindings → 新增 Service binding：名稱 `SITE`，服務選 `fenghouse`
+3. 重新上傳一次讓綁定生效
+4. 用新網址打開一次後台，LINE 回覆的連結就會改用新網址
 
 ## 檔案
 - `public/`：網站與後台的靜態檔案
@@ -40,3 +47,22 @@ npm run dev
 ## 部署
 GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 第一次需在 Cloudflare 後台設定祕密變數 `ADMIN_PASSWORD`、`SESSION_SECRET`。
+
+## 客人帳號（LINE 登入）
+
+- 右上角人像圖示 →「會員登入」頁：客人按「用 LINE 登入」，收藏就會存到帳號；沒登入時收藏存在該裝置的瀏覽器，登入時自動合併進帳號。
+- 同一頁下方「管理員登入」輸入後台密碼，會直接進管理後台；管理員登入後，電腦版右上角會多一個「後台」連結。
+- 只存 LINE 使用者識別碼、顯示名稱、大頭貼網址和收藏（D1 的 `users`、`favorites` 資料表）。客人可在「我的帳號」自行刪除帳號。
+- 需要在 Cloudflare 設定兩個祕密變數：`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`（LINE Developers 建立 LINE Login 頻道取得），Callback URL 填 `https://<網站網址>/api/auth/line/callback`。沒設定時登入按鈕會顯示「還在設定中」。
+- 重新整理網頁會回到最上面並清掉篩選條件；比較清單不保存。網頁檔案設定為不讓瀏覽器暫存（`public/_headers`）。
+
+## 找房需求進度（Tally 表單）
+
+- 客人送出 Tally 表單時，Tally 會通知網站 `/api/tally/webhook`，需求會出現在後台「找房需求」，LINE 小幫手也會通知你。
+- 後台可以改進度（已收到 → 整理中 → 已傳物件 → 約看房 → 已成交／已結案）和「給客人的話」。用 LINE 登入後填表單的客人，在「我的帳號」看得到進度。
+- 設定：Tally 表單加隱藏欄位 `member`；Integrations → Webhooks 填網址並設定 Signing secret；Cloudflare 新增祕密變數 `TALLY_SIGNING_SECRET`（同一組 Signing secret）。
+
+## 租補試算
+
+- 網址 `#/subsidy`：資格快篩＋每月補貼試算（300 億元中央擴大租金補貼，台中市級距與加碼倍數寫在 `public/app.js` 的 `SUB`，政府公告改了就改那裡）。
+- 客人按「用這個設定看物件」後，設定存在該裝置（`fzf-subsidy`），有「可申請租補」標籤的物件會在卡片和物件頁顯示扣掉租補後的月付。

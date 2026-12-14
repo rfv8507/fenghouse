@@ -1,8 +1,11 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
+import { publicTitle, autoLocation, hasRoad, stripPrivate } from "./parse.js";
+import { accountRoutes } from "./auth.js";
+import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
 const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
 const PUBLIC_STATUS = "上架";
@@ -11,10 +14,21 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 // 對外公開的欄位（其他欄位如房東電話、內部備註不會出現在網站上）
 const PUBLIC_FIELDS = [
-  "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors",
+  "id", "title", "city", "district", "mrt", "type", "rooms", "layout", "sizePing", "floor", "totalFloors", "floorText",
   "building", "rooftop", "gender", "rent", "mgmtFee", "parking", "parkingFee", "features", "equipment", "includes",
-  "status", "listedAt", "photos", "address", "description",
+  "status", "listedAt", "photos", "location", "description",
 ];
+// 地址只給後台看：網站上的標題、位置、介紹都不出現路名和門牌
+const ADDRESS_LINE = /地址|\d+\s*(?:巷|弄|號(?![樓棟館]))/;
+function publicView(l) {
+  const out = Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]]));
+  out.title = publicTitle(l);
+  if (Number(l.floor) > 0 && Number(l.totalFloors) > 0 && Number(l.floor) > Number(l.totalFloors)) out.rooftop = true;
+  if (!out.location || hasRoad(out.location)) out.location = autoLocation(l);
+  // 介紹：拿掉門牌，以及帶看方式、鑰匙、密碼、房東屋主、電話等內部資訊
+  if (out.description) out.description = stripPrivate(out.description).split("\n").filter((x) => !ADDRESS_LINE.test(x)).join("\n");
+  return out;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -25,8 +39,13 @@ export default {
       if (p === "/api/hit" && request.method === "POST") return await hit(request, env);
       if (p.startsWith("/photos/") && request.method === "GET") return await getPhoto(env, p.slice(8));
       if (p === "/api/line/webhook" && request.method === "POST") return await lineWebhook(request, env, ctx, core);
+      if (p === "/api/tally/webhook" && request.method === "POST") return await tallyWebhook(request, env, ctx);
       if (p === "/api/admin/login" && request.method === "POST") return await login(request, env);
       if (p === "/api/admin/logout" && request.method === "POST") return await logout();
+      if (p.startsWith("/api/auth/") || p === "/api/me" || p === "/api/me/delete" || p.startsWith("/api/favorites")) {
+        const r = await accountRoutes(request, env, p, isAuthed);
+        if (r) return r;
+      }
       if (p.startsWith("/api/admin/")) {
         if (!(await isAuthed(request, env))) return json({ error: "請先登入" }, 401);
         return await admin(request, env, p.slice("/api/admin/".length));
@@ -74,7 +93,6 @@ export function problemsOf(l) {
   if (!l.photos || l.photos.length === 0) out.push("沒有照片");
   if (!STATUSES.includes(l.status)) out.push(`狀態「${l.status || "空白"}」不在清單中`);
   if (l.mgmtFee && !(Number(l.mgmtFee) >= 0)) out.push("管理費不是數字");
-  if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
   if (l.parking && !PARKING_TYPES.includes(l.parking)) out.push(`車位類型「${l.parking}」不在清單中`);
   if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
   return out;
@@ -87,13 +105,15 @@ function clean(input) {
   const arr = (v) => (Array.isArray(v) ? v : String(v || "").split(/[,，、\n]/)).map((x) => String(x).trim()).filter(Boolean);
   return {
     title: s(input.title), city: s(input.city) || "台中市", district: s(input.district), mrt: s(input.mrt),
-    address: s(input.address), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
+    address: s(input.address), location: s(input.location) || autoLocation(input), community: s(input.community), type: s(input.type), rooms: n(input.rooms), layout: s(input.layout),
     sizePing: n(input.sizePing), floor: n(input.floor), totalFloors: n(input.totalFloors), building: s(input.building),
-    rooftop: !!input.rooftop, gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
+    floorText: s(input.floorText).slice(0, 20),
+    // 樓層比總樓層高＝頂樓加蓋
+    rooftop: !!input.rooftop || (Number(input.floor) > 0 && Number(input.totalFloors) > 0 && Number(input.floor) > Number(input.totalFloors)), gender: s(input.gender), rent: n(input.rent), mgmtFee: n(input.mgmtFee),
     parking: PARKING_TYPES.includes(s(input.parking)) ? s(input.parking) : "",
     parkingFee: PARKING_TYPES.includes(s(input.parking)) ? n(input.parkingFee) : "",
     features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),
-    description: s(input.description), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
+    description: stripPrivate(s(input.description)), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
     listedAt: s(input.listedAt) || new Date().toISOString().slice(0, 10),
   };
 }
@@ -109,6 +129,8 @@ async function nextId(env) {
 async function createListing(env, body, status, wantedId) {
   const id = String(wantedId || "").trim().toUpperCase() || (await nextId(env));
   if (!/^[\w-]{1,20}$/.test(id)) throw httpError(400, "物件編號只能用英文、數字與 -");
+  // 狀態寫錯時不要默默當成「上架」，直接拒絕（空白才當上架）
+  if (status && !STATUSES.includes(status)) throw httpError(400, `狀態「${status}」不在清單中，要用：${STATUSES.join("、")}`);
   if (await readOne(env, id)) throw httpError(409, `物件編號 ${id} 已經存在`);
   const now = new Date().toISOString();
   await env.DB.prepare("INSERT INTO listings (id, data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
@@ -118,6 +140,7 @@ async function createListing(env, body, status, wantedId) {
 async function saveListing(env, id, body, status) {
   const existing = await readOne(env, id);
   if (!existing) throw httpError(404, `找不到物件 ${id}`);
+  if (status && !STATUSES.includes(status)) throw httpError(400, `狀態「${status}」不在清單中，要用：${STATUSES.join("、")}`);
   const data = clean(body);
   // 舊照片若被移除，一併刪掉檔案
   const removed = (existing.photos || []).filter((u) => !data.photos.includes(u) && u.startsWith("/photos/"));
@@ -146,7 +169,7 @@ async function publicListings(env) {
   const all = await readAll(env);
   const listings = all
     .filter((l) => l.status === PUBLIC_STATUS && !problemsOf(l).some((m) => isBlocking(m) && m !== "沒有照片"))
-    .map((l) => Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]])));
+    .map(publicView);
   return json({ generatedAt: new Date().toISOString(), listings }, 200, { "cache-control": "public, max-age=60" });
 }
 
@@ -287,7 +310,12 @@ async function admin(request, env, path) {
 
   // LINE 小幫手設定
   if (path === "line" && method === "GET") {
-    await env.PHOTOS.put("meta:origin", new URL(request.url).origin);
+    // 記住正式網址（LINE 回覆和每日通知的連結會用這個）；從 workers.dev 進來時不覆蓋 pages.dev
+    const here = new URL(request.url).origin, saved = await env.PHOTOS.get("meta:origin");
+    if (!saved || !here.endsWith(".workers.dev") || saved.endsWith(".workers.dev")) {
+      // 不記本機測試網址，也不記 pages.dev 的預覽網址（xxx.專案.pages.dev）
+      if (here !== saved && !/localhost|127\.0\.0\.1|\.[^.]+\.[^.]+\.pages\.dev$/.test(here)) await env.PHOTOS.put("meta:origin", here);
+    }
     return json({
       configured: lineConfigured(env), admins: (await getAdmins(env)).length, webhookUrl: `${new URL(request.url).origin}/api/line/webhook`,
       lastOk: Number(await stGet(env, "line:lastOk")) || null, lastBadSig: Number(await stGet(env, "line:lastBadSig")) || null,
@@ -304,6 +332,7 @@ async function admin(request, env, path) {
     return json({ ok: true });
   }
   if (path === "stats" && method === "GET") return stats(env);
+  if (path.startsWith("inquiries")) { const r = await adminInquiries(request, env, path); if (r) return r; }
 
   return json({ error: "找不到這個功能" }, 404);
 }

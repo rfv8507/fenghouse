@@ -6,6 +6,20 @@
   <title>豐找房｜台中租屋</title>
   <meta name="description" content="豐找房，陪你一起找好房。台中租屋，屋主直租，每天更新可租物件。">
   <meta name="theme-color" content="#F7F6F2">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="豐找房">
+  <meta property="og:title" content="豐找房｜台中租屋">
+  <meta property="og:description" content="豐找房，陪你一起找好房。台中租屋，屋主直租，每天更新可租物件。">
+  <meta property="og:url" content="https://fenghouse.fengzhaofang.workers.dev/">
+  <meta property="og:image" content="https://fenghouse.fengzhaofang.workers.dev/assets/og-share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="豐找房 陪你一起找好房！">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;600;700&display=swap">
@@ -18,9 +32,14 @@
       <nav class="header-nav" aria-label="主選單">
         <a href="#/" data-nav="list">租屋搜尋</a>
         <a href="#/consult" data-nav="consult">找房諮詢</a>
+        <a href="#/subsidy" data-nav="subsidy" class="nav-sub">租補試算</a>
         <a href="#/saved" data-nav="saved" class="nav-icon" aria-label="我的收藏">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg>
           <span id="saved-n" class="nav-badge"></span>
+        </a>
+        <a href="/admin.html" id="nav-admin" class="nav-admin" hidden>後台</a>
+        <a href="#/account" id="nav-account" data-nav="account" class="nav-icon" aria-label="登入">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg><span class="nav-label">登入</span>
         </a>
       </nav>
     </div>
@@ -34,7 +53,7 @@
           <button type="button" class="pop-btn" aria-expanded="false">區域</button>
           <div class="pop-panel" role="group" aria-label="區域">
             <label class="field"><span>縣市</span><select name="city"><option value="">全部縣市</option></select></label>
-            <label class="field"><span>行政區</span><select name="district"><option value="">全部行政區</option></select></label>
+            <div class="field field-wide"><span>行政區（可複選，不選＝全部）</span><div id="district-chips" class="chips district-chips"></div></div>
             <label class="field"><span>捷運站</span><select name="mrt"><option value="">不限</option></select></label>
           </div>
         </div>
@@ -45,6 +64,7 @@
         </button>
         <button type="submit" class="s-btn">搜尋房源</button>
       </form>
+      <p class="hero-sub"><a href="#/subsidy">想知道每個月能領多少租屋補貼？30 秒試算 →</a></p>
     </div>
   </section>
 
@@ -64,7 +84,9 @@
         </label>
       </div>
       <div id="active" class="active-tags"></div>
+      <div id="ask-saved" class="ask-saved" hidden></div>
       <div id="grid" class="grid" aria-live="polite"></div>
+      <nav id="pager" class="pager" aria-label="物件分頁"></nav>
       <section class="about" aria-labelledby="about-h">
         <figure class="about-art">
           <img src="assets/about-sketch.jpg" alt="手繪插畫：戴眼鏡的年輕人坐在咖啡廳，下方寫著「豐找房，陪你找好房」" width="900" height="1200" loading="lazy">
@@ -99,11 +121,35 @@
         <div class="contact-card" data-contact></div>
       </div>
       <div class="consult-form">
+        <p class="consult-member" id="consult-member" hidden></p>
         <iframe id="consult-frame" title="顧問式租屋需求表單" loading="lazy"></iframe>
         <p class="consult-alt">表單沒有出現？<a id="consult-open" href="#" target="_blank" rel="noopener">在新分頁開啟表單</a></p>
       </div>
     </section>
+    <section id="account-view" class="account" hidden></section>
+    <section id="subsidy-view" class="subsidy" hidden></section>
+    <section id="privacy-view" class="privacy" hidden>
+      <h1 class="page-title">隱私權說明</h1>
+      <p>豐找房由巨兆地產有限公司經營。這裡說明網站會拿到哪些資料、怎麼使用。</p>
+      <h2>用 LINE 登入時</h2>
+      <p>我們只會從 LINE 拿到你的<strong>顯示名稱、大頭貼</strong>和一組 LINE 給本網站專用的<strong>使用者識別碼</strong>。不會拿到你的電話、Email、好友名單或聊天內容，也不會用你的名義在 LINE 發訊息。</p>
+      <p>這些資料只用來讓你登入，並保存你收藏的物件。</p>
+      <h2>填寫找房需求表單時</h2>
+      <p>表單由 Tally 提供，你填的內容會傳給我們，用來幫你找房和聯絡你。網站會留一份副本，方便我們更新處理進度。如果你是用 LINE 登入後填的，這份需求會連到你的帳號，你可以在「我的帳號」看到進度。</p>
+      <h2>沒有登入時</h2>
+      <p>你收藏的物件只存在你這台裝置的瀏覽器裡，我們看不到。清除瀏覽器資料就會一起清掉。</p>
+      <h2>瀏覽統計</h2>
+      <p>網站只記錄每天有多少人用手機或電腦來看、每間物件被看了幾次，不記 IP 位址，也不會辨識是誰。</p>
+      <h2>不提供給別人</h2>
+      <p>我們不會把你的資料賣給或提供給任何第三方。資料存放在 Cloudflare 的伺服器上。</p>
+      <h2>刪除資料</h2>
+      <p>登入後到「<a href="#/account">我的帳號</a>」按「刪除帳號」，你的名稱、大頭貼和收藏會立刻全部刪除，找房需求也會跟帳號脫鉤。也可以透過頁尾的官方 LINE 或電話請我們幫你刪除。</p>
+    </section>
   </main>
+
+  <button type="button" id="to-top" class="to-top" aria-label="回到頁面頂端" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>
+  </button>
 
   <div id="compare-tray" class="tray" hidden>
     <div class="wrap tray-inner">
@@ -137,6 +183,7 @@
       <div>
         <p class="brand"><img src="assets/logo.png" alt="豐找房" width="637" height="248"></p>
         <p>陪你一起找好房。物件資訊以實際看屋為準。</p>
+        <p class="service-note-text" data-service-note hidden></p>
       </div>
       <div class="footer-contact">
         <div>
@@ -151,6 +198,7 @@
       <p>巨兆地產有限公司</p>
       <p>經紀人：謝百舉（112）中市經紀字第02098號</p>
       <p>營業員證號：（115）登字第508820號</p>
+      <p><a href="#/privacy">隱私權說明</a></p>
     </div>
   </footer>
 

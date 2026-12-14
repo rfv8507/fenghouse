@@ -1,0 +1,9 @@
+# 網頁、程式、樣式一律不讓瀏覽器暫存：每次打開都是最新版本
+/*
+  ! Cache-Control
+  Cache-Control: no-store
+
+# 圖片（logo、QR code）可以暫存，但每次都會先確認有沒有更新
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate

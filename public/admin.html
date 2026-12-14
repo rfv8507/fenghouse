@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>豐找房 管理後台</title>
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap">
@@ -72,6 +75,20 @@
         </details>
       </section>
 
+      <section class="inq-box" id="inq-box" hidden>
+        <div class="line-head">
+          <h2>找房需求</h2>
+          <p id="inq-status" class="line-status"></p>
+        </div>
+        <div id="inq-list"></div>
+        <details class="line-setup">
+          <summary>設定資料</summary>
+          <p>Webhook 網址（貼到 Tally 表單的 Integrations → Webhooks）：</p>
+          <p class="url-row"><code id="inq-webhook"></code><button type="button" class="btn small" id="inq-copy">複製</button></p>
+          <p>Tally 表單還要加一個隱藏欄位（Hidden fields），名稱填 <code>member</code>，會員送出的需求才會連到他的帳號。</p>
+        </details>
+      </section>
+
       <div class="toolbar">
         <div class="tabs" role="tablist" id="tabs"></div>
         <div class="tool-right">
@@ -124,7 +141,9 @@
           <label>行政區<input name="district" list="districts"></label>
           <label>捷運站<input name="mrt" list="mrts"></label>
           <label>性別限制<select name="gender" data-opts="gender"></select></label>
-          <label class="span2">地址<input name="address"></label>
+          <label class="span2">地址（只有後台看得到）<input name="address"></label>
+          <label>社區名稱<input name="community" placeholder="沒有就留空"></label>
+          <label>網站顯示的位置<input name="location" placeholder="留空會自動用社區名稱或附近地標"></label>
         </fieldset>
 
         <fieldset class="grid">
@@ -133,6 +152,7 @@
           <label>格局<input name="layout" placeholder="例如 2房2廳1衛"></label>
           <label>坪數<input name="sizePing" type="number" min="0" step="0.1" inputmode="decimal"></label>
           <label>樓層<input name="floor" type="number" inputmode="numeric"></label>
+          <label>樓層顯示文字<input name="floorText" placeholder="多樓層才填，例如 1~4、B1~4、夾層"></label>
           <label>總樓層<input name="totalFloors" type="number" min="1" inputmode="numeric"></label>
           <label class="check-line"><input name="rooftop" type="checkbox">頂樓加蓋</label>
         </fieldset>

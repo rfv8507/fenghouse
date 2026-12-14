@@ -11,11 +11,11 @@
     gender: ["男女皆可", "限男", "限女"],
     parking: [["", "沒有車位"], "平面式", "機械式上層", "機械式下層", "機械式平移"],
     features: ["可養貓", "可養寵物", "可開伙", "有電梯", "有陽台", "近捷運", "近公車", "高樓層", "可短租", "可申請租補", "可入籍", "免服務費"],
-    equipment: ["冷氣", "洗衣機", "冰箱", "熱水器", "天然瓦斯", "網路", "床", "衣櫃", "沙發", "第四台"],
+    equipment: ["冷氣", "洗衣機", "冰箱", "熱水器", "天然瓦斯", "網路", "床", "衣櫃", "沙發", "第四台", "電視", "桌椅"],
     includes: ["管理費", "水費", "電費", "網路費", "瓦斯費", "清潔費"],
   };
   const PUBLIC = "上架";
-  let statuses = ["上架", "自租下", "自住下", "禁上各大平台"];
+  let statuses = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
   let listings = [];
   let tab = "all";
   let editing = null; // 正在編輯的物件（新增時為 {}）
@@ -75,6 +75,7 @@
     $("#login").hidden = true; $("#app").hidden = false;
     renderCheck(data.lastCheck);
     api("line").then(renderLine).catch(() => {});
+    api("inquiries").then(renderInq).catch(() => {});
     fillDatalists();
     render();
   }
@@ -182,6 +183,42 @@
   $("#line-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("#line-webhook").textContent); toast("已複製"); } catch { toast("無法複製，請手動選取", true); }
   });
+  // ---- 找房需求進度 ----
+  let inq = { steps: [], inquiries: [] };
+  const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  function renderInq(data) {
+    inq = data;
+    // 還沒設定 Tally 通知、也沒有任何需求時，不顯示這一區
+    $("#inq-box").hidden = !data.configured && !data.inquiries.length;
+    $("#inq-webhook").textContent = data.webhookUrl;
+    const open = data.inquiries.filter((q) => !["已成交", "已結案"].includes(q.status)).length;
+    $("#inq-status").innerHTML = !data.configured
+      ? `<span class="t-bad">還沒設定</span>：請在 Cloudflare 加上 TALLY_SIGNING_SECRET，並在 Tally 設定 Webhook`
+      : `共 ${data.inquiries.length} 筆，處理中 ${open} 筆`;
+    $("#inq-list").innerHTML = data.inquiries.length ? data.inquiries.map((q) => `
+      <details class="inq-row" data-inq="${esc(q.id)}">
+        <summary><span class="inq-when">${esc(tTW(q.createdAt))}</span><span class="inq-who">${esc((q.answers[0] || [])[1] || "（未填）")}</span>${q.member ? `<span class="tag">會員</span>` : ""}<span class="inq-st">${esc(q.status)}</span></summary>
+        <dl class="inq-ans">${q.answers.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        <div class="inq-edit">
+          <label>進度<select data-inq-status>${data.steps.map((s) => `<option ${s === q.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
+          <label class="grow">給客人的話（會員在網站上看得到）<input data-inq-msg value="${esc(q.message)}" maxlength="300" placeholder="例如：已幫你挑好 3 間，週六下午可以看房"></label>
+          <button type="button" class="btn small primary" data-inq-save>儲存</button>
+        </div>
+      </details>`).join("") : `<p class="hint">還沒有收到需求表單。</p>`;
+  }
+  $("#inq-list").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-inq-save]");
+    if (!b) return;
+    const row = b.closest("[data-inq]");
+    b.disabled = true;
+    try {
+      await api(`inquiries/${encodeURIComponent(row.dataset.inq)}`, { method: "PATCH", body: JSON.stringify({ status: $("[data-inq-status]", row).value, message: $("[data-inq-msg]", row).value }) });
+      renderInq(await api("inquiries"));
+      const again = $(`[data-inq="${CSS.escape(row.dataset.inq)}"]`); if (again) again.open = true;
+    } catch (err) { b.disabled = false; b.textContent = "儲存失敗，再按一次"; b.title = err.message; }
+  });
+  $("#inq-copy").addEventListener("click", () => navigator.clipboard?.writeText($("#inq-webhook").textContent));
+
   $("#line-reset").addEventListener("click", async () => {
     if (!confirm("確定要解除所有 LINE 帳號的綁定？解除後要重新輸入綁定碼才能用。")) return;
     try { await api("line/admins", { method: "DELETE" }); renderLine(await api("line")); toast("已解除綁定"); } catch (err) { toast(err.message, true); }
@@ -305,7 +342,7 @@
   function collect() {
     const fd = new FormData(f);
     const out = {};
-    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "rooms", "layout", "sizePing", "floor", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
+    for (const k of ["id", "title", "listedAt", "type", "building", "city", "district", "mrt", "gender", "address", "community", "location", "rooms", "layout", "sizePing", "floor", "floorText", "totalFloors", "rent", "mgmtFee", "parking", "parkingFee", "description", "landlord", "note", "status"])
       out[k] = (fd.get(k) ?? "").toString().trim();
     out.rooftop = f.elements.namedItem("rooftop").checked;
     for (const k of ["features", "equipment", "includes"]) out[k] = fd.getAll(k);
@@ -322,7 +359,6 @@
     if (!l.district) out.push("缺少行政區");
     if (!l.layout && !l.type) out.push("缺少格局或類型");
     if (!l.photos || !l.photos.length) out.push("沒有照片");
-    if (l.floor && l.totalFloors && Number(l.floor) > Number(l.totalFloors)) out.push("樓層大於總樓層");
     if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
     return out;
   }

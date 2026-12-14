@@ -9,7 +9,7 @@
 
 import { parseListingText, autoTitle, PARKING_TYPES } from "./parse.js";
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 const TARGET_TTL = 30 * 60;
 const MAX_PHOTOS = 30;
 
@@ -82,8 +82,9 @@ export async function lineWebhook(request, env, ctx, core) {
   }
   await stPut(env, "line:lastOk", String(Date.now()));
   const { events = [] } = JSON.parse(body || "{}");
+  const origin = (await env.PHOTOS.get("meta:origin")) || new URL(request.url).origin;
   // 先回 200 給 LINE，實際處理放在背景做
-  ctx.waitUntil(Promise.all(events.map((e) => handle(env, e, core, new URL(request.url).origin).catch((err) => {
+  ctx.waitUntil(Promise.all(events.map((e) => handle(env, e, core, origin).catch((err) => {
     console.error("line event", err);
     if (e.replyToken) return reply(env, e.replyToken, `處理時發生錯誤：${err?.message || err}\n請再傳一次，或到後台修改。`);
   }))));
@@ -119,7 +120,7 @@ async function handle(env, e, core, origin) {
 const HELP = `【怎麼用】
 1. 新增物件：直接貼上記事本的物件資料，會自動上架，並回覆物件編號。
 2. 加照片：新增或查詢物件後 30 分鐘內傳照片，會加到那一間（第一張是封面）。
-3. 改狀態：傳「A123 自租下」（也可以用 自住下、禁上各大平台、上架）。
+3. 改狀態：傳「A123 自租下」（也可以用 自住下、禁上各大平台、不合作、暫不行銷、上架）。
 4. 改資料：傳「A123 租金 15000」或「A123」換行後貼要改的欄位。
 5. 查詢：傳「A123」看這間的資料。
 
@@ -165,12 +166,13 @@ async function handleText(env, uid, text, core, origin) {
     await stPut(env, `line:target:${uid}`, id, TARGET_TTL);
     if (!rest) return summary(l, core, origin) + "\n\n接下來 30 分鐘內傳的照片會加到這一間。";
 
-    const st = STATUSES.find((s) => rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
+    const r0 = rest.replace(/\s/g, "").replace(/^🈲上?/, "禁上");
+    const st = STATUSES.find((s) => r0 === s || r0 === `改${s}` || r0 === `狀態${s}` || rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
     if (st) {
       await core.setStatus(env, id, st);
       return st === "上架" ? `${id} 已重新上架。\n${origin}/#/${id}` : `${id} 已改成「${st}」，網站上不會再顯示這間。`;
     }
-    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？請傳「${id} 自租下」、「${id} 自住下」或「${id} 禁上各大平台」。`;
+    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？請傳「${id} 自租下」、「${id} 自住下」、「${id} 禁上各大平台」、「${id} 不合作」或「${id} 暫不行銷」。`;
     if (/^(刪除照片|照片清空|清空照片)$/.test(rest.replace(/\s/g, ""))) {
       await core.save(env, id, { ...l, photos: [] }, l.status);
       return `${id} 的照片都清掉了，可以重新傳照片。`;
@@ -230,7 +232,7 @@ function applyEdit(l, f) {
   const names = {
     title: "標題", address: "地址", district: "行政區", mrt: "捷運站", type: "類型", building: "型態", layout: "格局", rooms: "房數",
     sizePing: "坪數", floor: "樓層", totalFloors: "總樓層", rent: "租金", mgmtFee: "管理費", parking: "車位", parkingFee: "車位另租",
-    gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加",
+    gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加", community: "社區", location: "網站位置",
   };
   for (const k of Object.keys(names)) {
     if (k in f && f[k] !== l[k]) { l[k] = f[k]; changed.push(names[k]); }
