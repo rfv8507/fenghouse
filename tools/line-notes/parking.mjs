@@ -41,8 +41,20 @@ export function parkingOf(text) {
   const carOnly = (s) => s.replace(/上下/g, "").replace(/機(?:車|訓|劑|古|轉|街)\S*?(?=[\s,，、;；/)]|機[上下械梳柱框]|平|$)/g, " ");
   const car = carOnly(v);
   // 類型先看第一行，看不出來才看接下去那行（下一行常是別的價目）
-  const parking = typeOf(carOnly(fix(got.first))) || typeOf(car);
-  if (!parking) return null;   // 有車位但看不出類型（例如只寫「機械式」），交給原本的判斷
+  let parking = typeOf(carOnly(fix(got.first))) || typeOf(car);
+  if (!parking) {
+    // 沒寫類型時（kaze 確認的規則）：
+    //   機械車位沒寫上層／下層 → 看不出來（列給 kaze 補）
+    //   地下室有編號（B2-153）、地下車庫、汽車停一樓且另租 → 平面式
+    //   門口／一樓／庭院／樓下可停、或只有機車位 → 不算車位
+    const fee = /另計|另租|\d{3,}\s*\/|[@$＄]/.test(car);
+    if (/機/.test(car)) return null;   // 機械車位（或認不出的「機…」）沒寫上下層
+    const head = v.replace(/^(?:有|附)?[\s,，;；、。]*/, "");
+    if ((/^機(?:車|訓|劑|古|轉|街)/.test(head) || (/機(?:車|訓|劑|古|轉|街)/.test(v) && !/B\s*\d|地下/i.test(car))) && !/汽車|車位|平|另計|另租|\d{3,}\s*[\/元]/.test(car)) return { parking: "", parkingFee: "" };   // 只有機車位
+    if (/B\s*\d|地下/i.test(car) || (/汽車/.test(car) && /[一1]樓/.test(car) && fee)) parking = "平面式";
+    else if (/門口|[一1]樓|庭院|室外|樓下|空地/.test(car) && !fee) return { parking: "", parkingFee: "" };
+    else return null;
+  }
   // 月費：另計／另租／@／$／每個月 + 金額，或 金額 + /月（月常被辨識成 邊、日、自、覓）
   const noId = car.replace(/B\d+\s*[-.]?\s*[A-Z]?\d+[A-Z]?|\d+\s*號|\d+\s*樓|[\[(]\s*\d+\s*\)/gi, " ");
   if (/含車位|車位含|含在租金|租金含/.test(noId)) return { parking, parkingFee: "" };
