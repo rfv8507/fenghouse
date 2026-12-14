@@ -1099,10 +1099,19 @@ def more_photos(win, args, out, debug_dir):
                     continue
                 shot = grab(l, max(t, L[1]), r, min(b, L[3]))
                 grid = photo_grid_top(shot, 50)
-                if grid is None:
-                    log(f"✗ {name}  看不到照片，略過")
-                    continue
-                grid += max(t, L[1]) - t
+                if grid is not None:
+                    grid += max(t, L[1]) - t
+                else:
+                    # 記事比視窗長，照片牆在畫面下面看不到：第一次抓的時候存的文字截圖（text.png）
+                    # 就是從記事頂端截到照片牆上緣，它的高度就是照片牆離記事頂端的距離
+                    tp = folder / "text.png"
+                    if have > 0 and tp.exists():
+                        with Image.open(tp) as im:
+                            grid = im.height
+                        log(f"  {name}  照片牆不在畫面裡，改用文字截圖高度 {grid} 找照片")
+                    else:
+                        log(f"✗ {name}  看不到照片，略過")
+                        continue
                 got = download_photos(win, found, grid, folder, args.max_photos, debug_dir, skip=have, first_num=have + 1)
             except (Stop, pyautogui.FailSafeException):
                 raise
