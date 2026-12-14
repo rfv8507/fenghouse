@@ -18,6 +18,9 @@
   let statuses = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
   let listings = [];
   let tab = "all";
+  // 物件列表分頁：每頁 30 間；換分頁標籤或搜尋時回到第 1 頁，存檔、改狀態後留在原本那頁
+  const PER_PAGE = 30;
+  let page = 1;
   let editing = null; // 正在編輯的物件（新增時為 {}）
   let photos = [];
   let dirty = false;
@@ -386,11 +389,48 @@
       .sort((a, b) => Number(needsFix(b)) - Number(needsFix(a)) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
     if (!rows.length) {
       $("#table").innerHTML = `<div class="empty">${q ? `找不到符合「${esc(q)}」的物件。` : tab === "fix" ? "目前沒有需要修正的物件。" : "這裡還沒有物件。"}</div>`;
+      $("#pager").innerHTML = "";
       return;
     }
+    const pages = Math.ceil(rows.length / PER_PAGE);
+    page = Math.min(Math.max(1, page), pages);
+    const from = (page - 1) * PER_PAGE;
     $("#table").innerHTML = `<div class="row head" aria-hidden="true"><span></span><span>物件</span><span>每月</span><span>瀏覽</span><span>狀態</span><span>問題</span><span>更新</span><span></span></div>` +
-      rows.map(row).join("");
+      rows.slice(from, from + PER_PAGE).map(row).join("");
+    $("#pager").innerHTML = pages > 1
+      ? `<p class="pg-count">第 ${from + 1}–${Math.min(from + PER_PAGE, rows.length)} 間，共 ${rows.length} 間</p>${pagerHtml(pages)}`
+      : "";
   }
+
+  function pagerHtml(pages) {
+    // 顯示第一頁、最後一頁和目前頁前後兩頁，中間用 … 省略
+    const near = matchMedia("(max-width: 680px)").matches ? 1 : 2;
+    const nums = [...new Set([1, pages, ...Array.from({ length: near * 2 + 1 }, (_, i) => page - near + i)])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    let out = "", prev = 0;
+    for (const n of nums) {
+      if (n - prev > 1) out += `<span class="pg-gap" aria-hidden="true">…</span>`;
+      out += n === page ? `<span class="pg-num current" aria-current="page">${n}</span>` : `<button type="button" class="pg-num" data-page="${n}" aria-label="第 ${n} 頁">${n}</button>`;
+      prev = n;
+    }
+    return `<div class="pg-row"><button type="button" class="pg-step" data-page="${page - 1}" ${page === 1 ? "disabled" : ""} aria-label="上一頁">‹</button>${out}<button type="button" class="pg-step" data-page="${page + 1}" ${page === pages ? "disabled" : ""} aria-label="下一頁">›</button></div>
+      <form class="pg-jump" data-pages="${pages}" novalidate><label>跳到第<input type="number" inputmode="numeric" min="1" max="${pages}" name="p" aria-label="輸入頁碼，共 ${pages} 頁">頁</label><button type="submit" class="btn small">前往</button></form>`;
+  }
+  function goPage(n) {
+    page = n;
+    render();
+    $(".toolbar").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  $("#pager").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-page]");
+    if (b && !b.disabled) goPage(Number(b.dataset.page));
+  });
+  // 自己輸入頁碼：超出範圍就跳到第一頁或最後一頁
+  $("#pager").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, n = Math.round(Number(f.p.value));
+    if (!n) { f.p.focus(); return; }
+    goPage(Math.min(Math.max(1, n), Number(f.dataset.pages)));
+  });
 
   function row(l) {
     const cover = l.photos && l.photos[0];
@@ -417,8 +457,8 @@
     </div>`;
   }
 
-  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); } });
-  $("#q").addEventListener("input", render);
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; page = 1; render(); } });
+  $("#q").addEventListener("input", () => { page = 1; render(); });
   $("#table").addEventListener("click", (e) => { const b = e.target.closest("[data-edit]"); if (b) openEditor(listings.find((l) => l.id === b.dataset.edit)); });
 
   // 在列表直接改狀態
