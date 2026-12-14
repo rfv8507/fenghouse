@@ -5,12 +5,13 @@
 //   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
+//   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有），不會新增
 //
 // 選項：
 //   --dir <資料夾>      抓下來的資料夾，預設 tools/line-notes/export
 //   --site <網址>       預設 https://fenghouse.fengzhaofang.workers.dev
 //   --status <狀態>     記事裡沒寫狀態時用哪個，預設「上架」
-//                       （記事裡有「自租下／自住下／禁上各大平台／不合作」就照寫的；有「已出租、已租出」算自租下）
+//                       （記事裡有「自租下／自住下／禁上各大平台／不合作／暫不行銷」就照寫的；有「已出租、已租出」算自租下）
 //   --max-photos <數量> 每間最多上傳幾張照片，預設 10
 //   --limit <數量>      這次最多匯入幾間（先小量試跑用）
 //
@@ -26,8 +27,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
 const { placeOf, floorInfo } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
+const { equipmentOf } = await import(pathToFileURL(path.join(HERE, "equip.mjs")).href);
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作"];
+const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const DIR = path.resolve(opt("--dir", path.join(HERE, "export")));
@@ -38,6 +40,7 @@ const SYNC_PHOTOS = args.includes("--sync-photos");
 const LIMIT = Number(opt("--limit", Infinity));
 const UPLOAD = args.includes("--upload");
 const FIX_PLACE = args.includes("--fix-place");
+const FIX_EQUIPMENT = args.includes("--fix-equipment");
 const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
 const TAKE_DOWN_STATUS = opt("--down-status", "自租下");
 const STATE_FILE = path.join(DIR, "import-state.json");
@@ -92,7 +95,7 @@ function build(note) {
     description: cleanDescription(fields.description),
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
-    features: fields.features || [], pending: fields.pending || [], equipment: fields.equipment || [], includes: fields.includes || [],
+    features: fields.features || [], pending: fields.pending || [], equipment: equipmentOf(note.text) ?? fields.equipment ?? [], includes: fields.includes || [],
     note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
     photos: [],
   };
@@ -130,6 +133,8 @@ function statusOf(fields, text) {
   // 第一、二行寫「不合作」＝屋主不合作，廣告要下架（內文裡的「不合作」是在講別的事，不算）
   const head = text.split("\n").filter((x) => x.trim()).slice(0, 2).join("");
   if (/不合作/.test(head) && !/今日物件/.test(head.split("不合作")[0])) return { status: "不合作", statusWhy: "記事開頭寫「不合作」" };
+  // 「暫不行銷」也要下架（要在「禁上各大平台」的「不行銷」前面判斷）
+  if (/暫不行銷/.test(text.replace(/\s/g, ""))) return { status: "暫不行銷", statusWhy: "記事裡有「暫不行銷」" };
   if (fields.status) return { status: fields.status, statusWhy: "記事有寫狀態" };
   const t = text.replace(/\s/g, "");
   for (const s of ["禁上各大平台", "自住下", "自租下"]) if (t.includes(s)) return { status: s, statusWhy: `記事裡有「${s}」` };
@@ -370,6 +375,30 @@ async function fixPlace(items, state) {
   console.log(`\n改了 ${changed} 間，${same} 間本來就對${missing ? `，${missing} 間網站上找不到（可能已刪除）` : ""}。到網站看看：${SITE}\n`);
 }
 
+// 已上傳的物件：附加設備照記事重新判斷（全勾＝591 的設備全都有，「除…」寫到的沒有）。其他欄位不動。
+async function fixEquipment(items, state) {
+  const cookie = await login();
+  const all = (await api(cookie, "GET", "listings")).listings;
+  const byId = new Map(all.map((l) => [l.id, l]));
+  let changed = 0, same = 0, unknown = 0;
+  const done = new Set();
+  for (const it of items) {
+    const st = state.notes[it.note.key];
+    if (!st?.id || done.has(st.id)) continue;
+    done.add(st.id);
+    const cur = byId.get(st.id);
+    if (!cur) continue;
+    const eq = equipmentOf(it.note.text);
+    if (eq === null) { unknown++; continue; }     // 記事沒寫附加設備、或寫待確認：不動
+    const before = cur.equipment || [];
+    if (eq.length === before.length && eq.every((x) => before.includes(x))) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...cur, equipment: eq, status: cur.status });
+    changed++;
+    console.log(`🔧 ${st.id}  ${cur.title}：${before.join("、") || "（無）"}  →  ${eq.join("、") || "（無）"}`);
+  }
+  console.log(`\n改了 ${changed} 間，${same} 間本來就對，${unknown} 間記事沒寫附加設備或待確認（沒動）。到網站看看：${SITE}\n`);
+}
+
 function report(created, photos) {
   console.log(`\n這次新增 ${created} 間、上傳 ${photos} 張照片。到後台看看：${SITE}/admin.html\n`);
 }
@@ -389,6 +418,7 @@ console.log(`讀到 ${notes.length} 則記事，可匯入 ${ready.length} 間，
 console.log(`預覽：${path.join(DIR, "preview.html")}`);
 if (TAKE_DOWN) await takeDown(state);
 else if (FIX_PLACE) await fixPlace(items, state);
+else if (FIX_EQUIPMENT) await fixEquipment(items, state);
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
