@@ -4,7 +4,7 @@
 //   node tools/line-notes/import.mjs --upload        上傳到網站（會問後台密碼）
 //   node tools/line-notes/import.mjs --sync-photos   已上傳的物件，照片換成 photo-pick.json 挑好的（每間最多 10 張）
 //   node tools/line-notes/import.mjs --take-down gone.json   清單裡的記事（已從記事本刪掉）網站上改成下架（--down-status，預設自租下）
-//   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題和位置（社區名稱／最近地標，不寫路名），不會新增
+//   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）和統一格式的介紹，不會新增
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
 //
 // 選項：
@@ -26,7 +26,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HERE, "../../src/parse.js")).href);
-const { placeOf, floorInfo } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
+const { placeOf, floorInfo, matchLandmarks } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
+const { descriptionOf, isAutoDescription } = await import(pathToFileURL(path.join(HERE, "perks.mjs")).href);
 const { equipmentOf } = await import(pathToFileURL(path.join(HERE, "equip.mjs")).href);
 const { parkingOf } = await import(pathToFileURL(path.join(HERE, "parking.mjs")).href);
 
@@ -93,7 +94,7 @@ function build(note) {
   const data = {
     ...fields,
     title: titleOf(fields, note.text, place),
-    description: cleanDescription(fields.description),
+    description: cleanDescription(descriptionOf(note.text, fields, matchLandmarks)),   // 統一格式：物件特色：A｜B｜C、生活機能、交通、坪數…
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
     ...(parkingOf(note.text) || {}),                       // 車位類型和另租月費（認得截圖辨識的錯字）
@@ -387,13 +388,16 @@ async function fixPlace(items, state) {
     const cur = byId.get(st.id);
     if (!cur) { missing++; continue; }
     const old = legacyOf(it.note);
-    const next = { ...cur, community: it.data.community, location: it.data.location, description: cleanDescription(cur.description), ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
+    // 介紹：之前自動產生的就換成統一格式；後台有人手動改過的不動
+    const auto = isAutoDescription(cur.description, it.note.text);
+    const next = { ...cur, community: it.data.community, location: it.data.location, description: auto ? it.data.description : cleanDescription(cur.description), ...floorInfo(it.note.text, parseListingText(it.note.text).fields) };
+    if (!auto && cur.description !== it.data.description) keptList.push(`${st.id} 介紹（後台改過，沒換成統一格式）`);
     const t = cur.title || "";
     if (t !== it.data.title) {
       if (t === old.title || ADDRESSY.test(t) || !t) next.title = it.data.title;
       else keptList.push(`${st.id} 標題「${t}」（後台改過，沒動；建議改成「${it.data.title}」）`);
     }
-    if (next.description !== (cur.description || "")) console.log(`  🔒 ${st.id} 介紹拿掉內部資訊：${(cur.description || "").split("\n").filter((l) => PRIVATE_LINE.test(l)).length} 行`);
+    if (!auto && next.description !== (cur.description || "")) console.log(`  🔒 ${st.id} 介紹拿掉內部資訊：${(cur.description || "").split("\n").filter((l) => PRIVATE_LINE.test(l)).length} 行`);
     if (["title", "community", "location", "floor", "totalFloors", "floorText", "rooftop", "description"].every((k) => (next[k] ?? "") === (cur[k] ?? ""))) { same++; continue; }
     await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
     changed++;
