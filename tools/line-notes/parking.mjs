@@ -25,6 +25,7 @@ function typeOf(s) {
   if (/平移/.test(s)) return "機械式平移";
   if (/機[械梳柱框]?\S{0,2}上|上層/.test(s)) return "機械式上層";
   if (/機[械梳柱框]?\S{0,2}下|下層/.test(s)) return "機械式下層";
+  if (/機[械梳柱框]\S{0,2}中(?![庭心])|中層/.test(s)) return "機械式中層";   // 「機械中」＝機械式中層
   if (/平[車面聞齊較轉凍烹還訓劑硬擊章]|平\s*B\d/.test(s)) return "平面式";
   return "";
 }
