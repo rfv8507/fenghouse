@@ -284,15 +284,30 @@ async function upload(items, state) {
   // 網站上已經有的物件（例如先用 LINE 小幫手建好的）：完整地址＋租金一樣就當成同一間，不再新增
   const claimed = new Set(Object.values(state.notes).map((n) => n.id).filter(Boolean));
   const onSite = new Map();
-  for (const l of (await api(cookie, "GET", "listings")).listings) {
+  const siteAll = (await api(cookie, "GET", "listings")).listings;
+  for (const l of siteAll) {
     const a = addrKey(l.address);
     if (/\d+號/.test(a) && l.rent) onSite.set(`${a}|${l.rent}`, l);
   }
+  // 後台手動建的常常地址只寫到「號」或只寫到路（樓層另外填）：門牌＋樓層＋租金一樣也算同一間；
+  // 只寫到路的，還要總樓層、格局都一樣
+  const houseNo = (a) => (a.match(/^.*?\d+(?:之\d+)?號/) || [""])[0];
+  const sameAsSite = (d) => {
+    const a = addrKey(d.address);
+    if (!d.rent || !d.floor) return null;
+    return siteAll.find((l) => {
+      if (String(l.rent) !== String(d.rent) || String(l.floor || "") !== String(d.floor)) return false;
+      const b = addrKey(l.address);
+      if (!b) return false;
+      if (houseNo(b)) return b === houseNo(b) && houseNo(b) === houseNo(a);   // 網站上的地址只寫到「號」才用樓層比
+      return a.startsWith(b) && String(l.totalFloors || "") === String(d.totalFloors || "") && (l.layout || "") === (d.layout || "");
+    }) || null;
+  };
   for (const it of items) {
     if (it.skip) continue;
     if (created >= LIMIT) break;
     const st = (state.notes[it.note.key] ||= { folder: it.note.folder, photos: [] });
-    const same = !st.id && onSite.get(`${addrKey(it.data.address)}|${it.data.rent}`);
+    const same = !st.id && (onSite.get(`${addrKey(it.data.address)}|${it.data.rent}`) || sameAsSite(it.data));
     if (same && !claimed.has(same.id)) {
       st.id = same.id;
       claimed.add(same.id);
