@@ -61,3 +61,8 @@ GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 - 客人送出 Tally 表單時，Tally 會通知網站 `/api/tally/webhook`，需求會出現在後台「找房需求」，LINE 小幫手也會通知你。
 - 後台可以改進度（已收到 → 整理中 → 已傳物件 → 約看房 → 已成交／已結案）和「給客人的話」。用 LINE 登入後填表單的客人，在「我的帳號」看得到進度。
 - 設定：Tally 表單加隱藏欄位 `member`；Integrations → Webhooks 填網址並設定 Signing secret；Cloudflare 新增祕密變數 `TALLY_SIGNING_SECRET`（同一組 Signing secret）。
+
+## 租補試算
+
+- 網址 `#/subsidy`：資格快篩＋每月補貼試算（300 億元中央擴大租金補貼，台中市級距與加碼倍數寫在 `public/app.js` 的 `SUB`，政府公告改了就改那裡）。
+- 客人按「用這個設定看物件」後，設定存在該裝置（`fzf-subsidy`），有「可申請租補」標籤的物件會在卡片和物件頁顯示扣掉租補後的月付。

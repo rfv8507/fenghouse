@@ -2,8 +2,8 @@
   const cfg = window.SITE_CONFIG || {};
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view"), account: $("#account-view"), privacy: $("#privacy-view") };
-  const PAGES = ["saved", "compare", "consult", "account", "privacy"];
+  const views = { list: $("#list-view"), detail: $("#detail-view"), compare: $("#compare-view"), consult: $("#consult-view"), account: $("#account-view"), privacy: $("#privacy-view"), subsidy: $("#subsidy-view") };
+  const PAGES = ["saved", "compare", "consult", "account", "privacy", "subsidy"];
 
   // ---- 重新整理＝全部重來：回到最上面、清掉篩選條件（分享出去的連結第一次打開時仍保留條件） ----
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -454,6 +454,7 @@
       </div>
       <h3 class="card-title"><a href="${href}">${esc(l.title)}</a></h3>
       ${priceBlock(l)}
+      ${subsidyLine(l)}
       <p class="spec">${specLine(l)}</p>
       ${conds(l, 3)}
       <div class="card-foot">${cmpBtn(l)}</div>
@@ -695,6 +696,145 @@
     setTimeout(() => t.remove(), 2600);
   }
 
+  // ---- 租屋補貼（300 億中央擴大租金補貼）：快篩＋試算。設定存在這台裝置，之後可租補的物件會顯示扣掉租補後的月付 ----
+  // 金額與倍數依內政部 115、116 年公告；實際資格與金額以政府審核為準
+  const SUB = {
+    metro: ["中區", "北區", "北屯區", "西區", "西屯區", "東區", "南區", "南屯區", "大里區", "大雅區", "潭子區", "龍井區", "豐原區", "大甲區", "太平區", "沙鹿區", "烏日區"],
+    table: { metro: [5000, 4000, 2400], outer: [3600, 3200, 2000] },
+    rentCap: 45000,
+    levels: [
+      ["1", "第一級：家裡 2 人以上是低收入戶，或 3 人以上是中低收入戶"],
+      ["2", "第二級：一般家庭（新婚、有小孩也算這級）"],
+      ["3", "第三級：自己一個人住、未滿 40 歲、沒有弱勢身分"],
+    ],
+    bonus: [
+      ["1", "沒有加碼"],
+      ["1.2", "單身青年（18–39 歲）×1.2"],
+      ["1.3", "新婚，2025 年底前登記結婚 ×1.3"],
+      ["1.5", "新婚，2026 年起登記結婚 ×1.5"],
+      ["1.4", "有 1 個未成年子女（含懷孕中）×1.4"],
+      ["1.6", "有 2 個未成年子女 ×1.6"],
+      ["1.8", "有 3 個未成年子女 ×1.8"],
+      ["2", "有 1 個 2026 年起出生的孩子 ×2"],
+      ["2.5", "有 2 個 2026 年起出生的孩子 ×2.5"],
+      ["3", "有 3 個 2026 年起出生的孩子 ×3"],
+      ["1.4e", "低收入戶或中低收入戶 ×1.4"],
+      ["1.2s", "身心障礙、原住民、65 歲以上等社會弱勢 ×1.2"],
+    ],
+  };
+  const subArea = (district) => (district && !SUB.metro.includes(district) ? "outer" : "metro");
+  const subMult = (b) => parseFloat(b) || 1;
+  let subPrefs = (() => { try { return JSON.parse(localStorage.getItem("fzf-subsidy")) || null; } catch { return null; } })();
+  const canSubsidy = (l) => (l.features || []).includes("可申請租補");
+  // 每月可領：級距上限 × 加碼倍數，不超過租金；租金超過上限就不能領
+  function subsidyOf(rent, district, prefs = subPrefs) {
+    rent = num(rent);
+    if (!prefs || !Number.isFinite(rent) || rent <= 0 || rent > SUB.rentCap) return 0;
+    const base = SUB.table[subArea(district)][Number(prefs.level) - 1] || 0;
+    return Math.min(Math.round(base * subMult(prefs.bonus)), rent);
+  }
+  const subsidyLine = (l, cls = "sub-line") => {
+    if (!canSubsidy(l) || !subPrefs) return "";
+    const s = subsidyOf(l.rent, l.district);
+    return s ? `<p class="${cls}">扣掉租補，每月約付 <b>${money(total(l) - s)}</b> 元<span>（租補約 ${money(s)} 元）</span></p>` : "";
+  };
+
+  function renderSubsidy() {
+    document.title = "租補試算｜豐找房";
+    const from = new URLSearchParams(location.hash.split("?")[1] || "").get("id");
+    const l = from && listings.find((x) => x.id === from);
+    const p = subPrefs || { level: "2", bonus: "1" };
+    const opts = (list, v) => list.map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${esc(t)}</option>`).join("");
+    const districts = [...SUB.metro, "東勢區", "神岡區", "大安區", "大肚區", "外埔區", "石岡區", "后里區", "和平區", "梧棲區", "清水區", "新社區", "霧峰區"];
+    views.subsidy.innerHTML = `${l ? `<a class="back" href="#/${encodeURIComponent(l.id)}">← 回到「${esc(l.title)}」</a>` : ""}
+      <h1 class="page-title">租屋補貼試算</h1>
+      <p class="sub-lead">政府的「300 億元中央擴大租金補貼」：年滿 18 歲、家裡沒有自己的房子、收入在門檻內就能申請，<strong>不需要房東同意</strong>，全年都可以線上申請。先在這裡看看自己大概能不能領、每個月能領多少。</p>
+
+      <section class="sub-box">
+        <h2>1. 先看能不能領</h2>
+        <form id="sub-check" class="sub-form">
+          <label class="field"><span>你的年齡</span><select name="age"><option value="">請選擇</option><option value="u18">未滿 18 歲</option><option value="ok">18 歲以上</option></select></label>
+          <label class="field"><span>你、配偶或未成年子女名下有房子嗎</span><select name="house"><option value="">請選擇</option><option value="no">沒有</option><option value="yes">有</option></select></label>
+          <label class="field"><span>家裡每人每月平均收入大約</span><select name="income"><option value="">請選擇</option><option value="low">4.8 萬以下</option><option value="mid">4.8 萬 – 5.6 萬</option><option value="high">5.6 萬以上</option><option value="unk">不清楚</option></select></label>
+          <label class="field"><span>你是新婚（2 年內）、有未成年子女或懷孕中嗎</span><select name="family"><option value="">請選擇</option><option value="no">都不是</option><option value="yes">是</option></select></label>
+        </form>
+        <p id="sub-verdict" class="sub-verdict" aria-live="polite">選好上面四題，這裡會顯示結果。</p>
+      </section>
+
+      <section class="sub-box">
+        <h2>2. 每個月能領多少</h2>
+        <form id="sub-calc" class="sub-form">
+          <label class="field"><span>每月租金（不含管理費）</span><input class="text-input" name="rent" type="number" inputmode="numeric" min="0" step="500" placeholder="例如 15000" value="${l ? esc(l.rent) : ""}"></label>
+          <label class="field"><span>租屋在哪一區</span><select name="district">${districts.map((d) => `<option${(l ? l.district : p.district || "西屯區") === d ? " selected" : ""}>${d}</option>`).join("")}</select></label>
+          <label class="field wide"><span>補貼級別</span><select name="level">${opts(SUB.levels, p.level)}</select></label>
+          <label class="field wide"><span>加碼身分（有好幾個就選倍數最高的，不會疊加）</span><select name="bonus">${opts(SUB.bonus, p.bonus)}</select></label>
+        </form>
+        <div id="sub-result" class="sub-result" aria-live="polite"></div>
+        <div class="sub-actions">
+          <button type="button" class="primary-btn" id="sub-save">用這個設定看物件</button>
+          ${subPrefs ? `<button type="button" class="text-btn" id="sub-clear">清除設定</button>` : ""}
+        </div>
+        <p class="sub-fine">按下「用這個設定看物件」後，標示「可申請租補」的物件會直接顯示扣掉租補後每月大約要付多少。設定只存在你這台裝置。</p>
+      </section>
+
+      <section class="sub-box sub-notes">
+        <h2>申請前要知道</h2>
+        <ul>
+          <li>台中市月租金超過 4.5 萬元不能申請；補貼不會超過實際租金。</li>
+          <li>房子要有房屋稅籍。頂樓加蓋要另外有合法證明，大多不能申請。</li>
+          <li>套房、雅房：同一個地址能申請的戶數，依整個地址的登記坪數計算（大約每 2 坪 1 戶），人太多可能領不到。</li>
+          <li>收入門檻、金額以政府當年度公告和審核結果為準，這裡只是估算。申請請到<a href="https://www.nlma.gov.tw/" target="_blank" rel="noopener">國土管理署</a>網站。</li>
+        </ul>
+        <p>想找可以申請租補的房子？<a href="#/" id="sub-browse">看可申請租補的物件</a>，或<a href="#/consult">填找房需求</a>讓我們幫你挑。</p>
+      </section>`;
+
+    const check = $("#sub-check"), calc = $("#sub-calc");
+    const verdict = () => {
+      const f = Object.fromEntries(new FormData(check));
+      const v = $("#sub-verdict");
+      if (f.age === "u18") return (v.className = "sub-verdict no", v.textContent = "未滿 18 歲還不能申請。");
+      if (f.house === "yes") return (v.className = "sub-verdict no", v.textContent = "家裡有自有住宅就不能申請。");
+      if (!f.age || !f.house || !f.income || !f.family) return (v.className = "sub-verdict", v.textContent = "選好上面四題，這裡會顯示結果。");
+      if (f.income === "low" || (f.income === "mid" && f.family === "yes"))
+        return (v.className = "sub-verdict ok", v.textContent = f.family === "yes" ? "看起來可以領，而且有加碼！到下面試算金額。" : "看起來可以領！到下面試算金額。");
+      if (f.income === "unk") return (v.className = "sub-verdict maybe", v.textContent = "收入是關鍵。台中市大約是每人每月 4.8 萬（新婚或有小孩約 5.6 萬）以下，可以先試算看看。");
+      return (v.className = "sub-verdict no", v.textContent = f.income === "mid" ? "收入可能超過門檻（新婚、有小孩的家庭門檻比較高）。" : "收入可能超過門檻，不太能申請。");
+    };
+    const read = () => { const f = Object.fromEntries(new FormData(calc)); return { rent: f.rent, district: f.district, level: f.level, bonus: f.bonus }; };
+    const result = () => {
+      const f = read(), rent = num(f.rent), out = $("#sub-result");
+      const base = SUB.table[subArea(f.district)][Number(f.level) - 1];
+      const max = Math.round(base * subMult(f.bonus));
+      if (!Number.isFinite(rent) || rent <= 0) { out.innerHTML = `<p>這一區、這個級別每月最多可領 <b>${money(max)}</b> 元。填上租金就能算出實際要付多少。</p>`; return; }
+      if (rent > SUB.rentCap) { out.innerHTML = `<p class="no">月租金超過 ${money(SUB.rentCap)} 元，不能申請租金補貼。</p>`; return; }
+      const sub = subsidyOf(rent, f.district, f);
+      out.innerHTML = `<dl class="sub-dl"><div><dt>每月可領</dt><dd><b>${money(sub)}</b> 元</dd></div><div><dt>扣掉後每月房租</dt><dd><b>${money(rent - sub)}</b> 元</dd></div><div><dt>一年大約省</dt><dd><b>${money(sub * 12)}</b> 元</dd></div></dl>`;
+    };
+    check.addEventListener("change", verdict);
+    calc.addEventListener("input", result);
+    result();
+    $("#sub-save").addEventListener("click", () => {
+      const f = read();
+      subPrefs = { level: f.level, bonus: f.bonus, district: f.district };
+      try { localStorage.setItem("fzf-subsidy", JSON.stringify(subPrefs)); } catch {}
+      flash("已設定，可租補的物件會顯示扣掉租補後的月付");
+      location.hash = l ? `#/${encodeURIComponent(l.id)}` : "#/";
+    });
+    $("#sub-clear")?.addEventListener("click", () => {
+      subPrefs = null;
+      try { localStorage.removeItem("fzf-subsidy"); } catch {}
+      flash("已清除租補設定");
+      renderSubsidy();
+    });
+    $("#sub-browse").addEventListener("click", (e) => {
+      e.preventDefault();
+      clearAll();
+      state.feat.add("可申請租補");
+      location.hash = "#/";
+      update();
+    });
+  }
+
   // ---- 物件頁 ----
   function renderDetail(id) {
     const l = listings.find((x) => x.id === id);
@@ -744,6 +884,9 @@
         <aside class="fee-card">
           ${priceBlock(l)}
           <dl class="fee-rows">${feeRows}</dl>
+          ${canSubsidy(l) ? (subPrefs && subsidyOf(l.rent, l.district)
+            ? `${subsidyLine(l, "sub-line sub-detail")}<a class="sub-link" href="#/subsidy?id=${encodeURIComponent(l.id)}">改租補設定</a>`
+            : `<a class="sub-cta" href="#/subsidy?id=${encodeURIComponent(l.id)}">這間可申請租補，試算每月能省多少 →</a>`) : ""}
           ${lineBtn("btn-line")}
           ${telBtn("btn-tel")}
           <div class="fee-actions">${favBtn(l, "fav-inline")}${cmpBtn(l, "cmp-btn cmp-link")}</div>
@@ -919,7 +1062,7 @@
   // ---- 路由 ----
   let currentTracked = null;
   function route() {
-    const r = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
+    const r = decodeURIComponent(location.hash.replace(/^#\/?/, "").split("?")[0]);
     currentRoute = r;
     const isList = r === "" || r === "saved";
     const isConsult = r === "consult";
@@ -930,15 +1073,17 @@
     views.consult.hidden = !isConsult;
     views.account.hidden = r !== "account";
     views.privacy.hidden = r !== "privacy";
+    views.subsidy.hidden = r !== "subsidy";
     $("#hero").hidden = !isList;
     document.body.classList.toggle("on-detail", !isList && !isPage);
-    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "saved" ? "saved" : r === "account" ? "account" : isList ? "list" : "")));
+    $$("[data-nav]").forEach((a) => a.classList.toggle("current", a.dataset.nav === (isConsult ? "consult" : r === "subsidy" ? "subsidy" : r === "saved" ? "saved" : r === "account" ? "account" : isList ? "list" : "")));
     if (r !== currentTracked) { currentTracked = r; track(r); }
     if (isList) { document.title = "豐找房｜台中租屋"; renderList(r === "saved"); }
     else if (isConsult) renderConsult();
     else if (r === "compare") renderCompare();
     else if (r === "account") renderAccount();
     else if (r === "privacy") renderPrivacy();
+    else if (r === "subsidy") renderSubsidy();
     else renderDetail(r);
     renderBadges();
     if (!isList) window.scrollTo(0, 0);
