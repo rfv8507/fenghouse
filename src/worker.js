@@ -4,6 +4,7 @@ import { publicTitle, autoLocation, hasRoad, stripPrivate } from "./parse.js";
 import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
+import { threadsTick, threadsAdmin } from "./threads.js";
 import "../public/match.js"; // 找房需求配對（和後台共用，設定 globalThis.FZMatch）
 const FZ = globalThis.FZMatch;
 
@@ -61,9 +62,11 @@ export default {
     }
   },
 
-  // 每天台灣時間 03:00（UTC 19:00）執行：檢查所有物件並記錄結果
+  // 每天台灣時間 03:00（UTC 19:00）：檢查所有物件並記錄結果
+  // 每小時整點：Threads 每日行銷（到了設定的時段就發一篇）
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(dailyCheck(env, { push: true }));
+    if (event.cron === DAILY_CHECK_CRON) ctx.waitUntil(dailyCheck(env, { push: true }));
+    else ctx.waitUntil(threadsTick(env, threadsDeps).catch((err) => console.error("threads", err)));
   },
 };
 
@@ -185,6 +188,8 @@ async function appendPhoto(env, id, url, max) {
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
+const DAILY_CHECK_CRON = "0 19 * * *";
+const threadsDeps = { readAll, problemsOf, isBlocking, publicView };
 const core = { readAll, readOne, problemsOf, dailyCheck, create: createListing, save: saveListing, setStatus, appendPhoto };
 
 // ---------- 公開 ----------
@@ -359,6 +364,7 @@ async function admin(request, env, path) {
     return json({ ok: true });
   }
   if (path === "stats" && method === "GET") return stats(env);
+  if (path.startsWith("threads")) { const r = await threadsAdmin(request, env, path, threadsDeps); if (r) return json(r); }
   if (path.startsWith("inquiries")) { const r = await adminInquiries(request, env, path); if (r) return r; }
 
   return json({ error: "找不到這個功能" }, 404);

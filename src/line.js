@@ -53,6 +53,15 @@ export async function pushToAdmins(env, text) {
   return ok ? admins.length : 0;
 }
 
+// 一次推播多則（最多 5 則，LINE 只算一次推播）：Threads 草稿用
+export async function pushMessagesToAdmins(env, texts) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN || !texts.length) return 0;
+  const admins = await getAdmins(env);
+  if (!admins.length) return 0;
+  const ok = await lineApi(env, "message/multicast", { to: admins, messages: texts.slice(0, 5).map(textMsg) });
+  return ok ? admins.length : 0;
+}
+
 // ---------- 狀態（存在 D1 的 line_state） ----------
 export async function stGet(env, key) {
   const r = await env.DB.prepare("SELECT value FROM line_state WHERE key = ? AND (expires IS NULL OR expires > ?)").bind(key, Date.now()).first();

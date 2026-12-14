@@ -75,6 +75,7 @@
     $("#login").hidden = true; $("#app").hidden = false;
     renderCheck(data.lastCheck);
     api("line").then(renderLine).catch(() => {});
+    api("threads").then(renderThreads).catch(() => {});
     api("inquiries").then(renderInq).catch(() => {});
     fillDatalists();
     render();
@@ -193,6 +194,91 @@
   $("#line-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("#line-webhook").textContent); toast("已複製"); } catch { toast("無法複製，請手動選取", true); }
   });
+  // ---- Threads 每日行銷 ----
+  let th = null;
+  const hh = (h) => `${String(h).padStart(2, "0")}:00`;
+  const dTW = (ms) => new Date(ms).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
+  function slotState(s) {
+    if (!s.done) return `<span class="tag">${s.hour <= th.hour ? "等下一個整點" : "排程中"}</span>`;
+    if (s.skipped) return `<span class="tag ask">略過（沒有可發的物件）</span>`;
+    if (s.mode === "line") return s.ok ? `<span class="tag ok">已用 LINE 傳草稿</span>` : `<span class="tag bad">LINE 草稿沒傳出去</span>`;
+    if (s.ok) return `<span class="tag ok">已發</span>${s.permalink ? ` <a href="${esc(s.permalink)}" target="_blank" rel="noopener">看貼文</a>` : ""}`;
+    return s.error ? `<span class="tag bad">失敗</span> <small class="t-bad">${esc(s.error)}</small>` : `<span class="tag ask">發文中…</span>`;
+  }
+  function renderThreads(d) {
+    th = d;
+    $("#th-box").hidden = false;
+    $("#th-enabled").checked = d.cfg.enabled;
+    const mode = d.connected
+      ? `<span class="t-ok">自動發文</span>${d.username ? `到 @${esc(d.username)}` : ""}`
+      : d.lineReady ? `<span>LINE 草稿模式</span>（還沒貼 Threads 授權碼，每天由 LINE 小幫手傳草稿給你）` : `<span class="t-bad">還沒設定</span>：請貼上 Threads 授權碼，或先設定 LINE 小幫手`;
+    $("#th-status").innerHTML = d.cfg.enabled ? `${mode}・每天 ${d.cfg.min === d.cfg.max ? d.cfg.min : `${d.cfg.min}~${d.cfg.max}`} 篇` : `已關閉`;
+    const slots = d.plan?.slots || [];
+    $("#th-plan").innerHTML = (d.error ? `<p class="t-bad">最近一次錯誤（${esc(tTW(d.error.at))}）：${esc(d.error.message)}</p>` : "") +
+      (slots.length ? `<ul class="th-plan">${slots.map((s) => `<li><span class="th-time">${hh(s.hour)}</span>
+        <span class="th-t"><button type="button" class="r-id" data-edit="${esc(s.id)}">${esc(s.id)}</button> ${esc(s.title)}${s.replaced ? `<small>（原本那間已下架，換這間）</small>` : ""}</span>
+        <span>${slotState(s)}</span>${!s.done && d.connected ? `<button type="button" class="link" data-th-now="${esc(s.id)}">現在發</button>` : ""}</li>`).join("")}</ul>`
+      : `<p class="hint">${d.plan ? "今天沒有可以發的物件。" : d.cfg.enabled ? `今天還沒挑，${hh(d.cfg.hours[0])} 會自動挑好。` : ""}</p>`);
+    $("#th-post").hidden = !d.connected;
+    const f = $("#th-cfg");
+    f.hours.value = d.cfg.hours.join(", "); f.min.value = d.cfg.min; f.max.value = d.cfg.max; f.cooldown.value = d.cfg.cooldown; f.notify.checked = d.cfg.notify;
+    $("#th-token-status").innerHTML = d.connected
+      ? `<span class="t-ok">已連上</span>${d.username ? ` @${esc(d.username)}` : ""}${d.expiresAt ? `，授權到 ${esc(dTW(d.expiresAt))}（每 5 天自動續期）` : ""}`
+      : `還沒貼上授權碼。`;
+    $("#th-token-del").hidden = !d.connected;
+    $("#th-log").innerHTML = d.log.length ? `<ul class="th-log">${d.log.map((x) => `<li>${esc(tTW(x.at))}　${esc(x.id)} ${esc(x.title)}　${x.ok ? `<span class="t-ok">成功</span>${x.permalink ? ` <a href="${esc(x.permalink)}" target="_blank" rel="noopener">看貼文</a>` : ""}` : `<span class="t-bad">失敗：${esc(x.error || "")}</span>`}</li>`).join("")}</ul>` : `<p class="hint">還沒有發文紀錄。</p>`;
+    if (!d.connected && !$("#th-settings").dataset.touched) $("#th-settings").open = !d.lineReady;
+  }
+  const reloadThreads = () => api("threads").then(renderThreads).catch((err) => toast(err.message, true));
+  async function thPost(id, btn) {
+    btn.disabled = true;
+    toast("發文中，大約要 30 秒到 1 分鐘…");
+    try {
+      const r = await api("threads/post", { method: "POST", body: JSON.stringify({ id }) });
+      toast(`${r.id} 已發到 Threads`);
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+    reloadThreads();
+  }
+  $("#th-post").addEventListener("click", (e) => thPost("", e.target));
+  $("#th-plan").addEventListener("click", (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { const l = listings.find((x) => x.id === ed.dataset.edit); if (l) openEditor(l); return; }
+    const b = e.target.closest("[data-th-now]");
+    if (b) thPost(b.dataset.thNow, b);
+  });
+  $("#th-replan").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try { await api("threads/replan", { method: "POST" }); toast("已重新挑選"); reloadThreads(); } catch (err) { toast(err.message, true); }
+    e.target.disabled = false;
+  });
+  $("#th-enabled").addEventListener("change", async (e) => {
+    try { await api("threads/config", { method: "PUT", body: JSON.stringify({ enabled: e.target.checked }) }); toast(e.target.checked ? "已開啟" : "已關閉"); reloadThreads(); }
+    catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  });
+  $("#th-settings").addEventListener("toggle", (e) => { e.target.dataset.touched = "1"; });
+  $("#th-cfg").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api("threads/config", { method: "PUT", body: JSON.stringify({ hours: f.hours.value, min: f.min.value, max: f.max.value, cooldown: f.cooldown.value, notify: f.notify.checked }) });
+      toast("設定已儲存（明天開始照新時段）"); reloadThreads();
+    } catch (err) { toast(err.message, true); }
+  });
+  $("#th-token").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = e.submitter; btn.disabled = true;
+    try {
+      const r = await api("threads/token", { method: "POST", body: JSON.stringify({ token: f.token.value, appSecret: f.appSecret.value }) });
+      f.reset(); toast(`已連上 Threads${r.username ? ` @${r.username}` : ""}`); reloadThreads();
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
+  $("#th-token-del").addEventListener("click", async () => {
+    if (!confirm("移除 Threads 授權碼？之後會改成每天用 LINE 傳草稿。")) return;
+    try { await api("threads/token", { method: "DELETE" }); toast("已移除"); reloadThreads(); } catch (err) { toast(err.message, true); }
+  });
+
   // ---- 找房需求進度 ----
   let inq = { steps: [], inquiries: [] };
   const tTW = (s) => new Date(s).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
