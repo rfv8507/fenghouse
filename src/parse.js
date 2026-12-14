@@ -56,8 +56,10 @@ export function money(s) {
 // 回傳 { fee: 每月金額, period: 繳法 }。數字後面沒寫單位的，當成每月金額（記事本習慣先寫每月、括號再寫總額）
 export function parseMgmt(text) {
   const t = String(text || "").replace(/,/g, "");
-  const period = /雙月|兩個月|2\s*個月/.test(t) ? "雙月繳" : /季|三個月|3\s*個月/.test(t) ? "季繳"
-    : /半年|六個月|6\s*個月/.test(t) ? "半年繳" : /年繳|一年|\/\s*年|每年/.test(t) ? "年繳" : "";
+  // 「前半年不用繳」「前3個月免繳」是優惠，不是繳法，判斷繳法時先拿掉
+  const tp = t.replace(/前\s*(?:半年|[一二三四五六\d]+\s*個?月)[^，,）)]*?(?:不用繳|免繳|免收|免費|不收)/g, "");
+  const period = /雙月|兩個月|2\s*個月/.test(tp) ? "雙月繳" : /季|三個月|3\s*個月/.test(tp) ? "季繳"
+    : /半年|六個月|6\s*個月/.test(tp) ? "半年繳" : /年繳|一年|\/\s*年|每年/.test(tp) ? "年繳" : "";
   // 明寫每月多少：「=一個月1468」「4113/月」「每月2200」
   const perMonth = t.match(/[=＝]\s*(?:一個月|每月|月)\s*(\d+)/) || t.match(/(\d+)\s*元?\s*\/\s*月/) || t.match(/每月\s*(\d+)/);
   if (perMonth) return { fee: Number(perMonth[1]), period };
