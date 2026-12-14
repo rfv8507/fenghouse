@@ -375,6 +375,7 @@
     f.reset();
     $("#ed-title").textContent = tpl ? `新增物件（從 ${tpl.id} 複製）` : isNew ? "新增物件" : `編輯 ${l.id}`;
     $("#ed-copy").hidden = isNew;
+    $("#ed-text").hidden = isNew;
     $("#ed-view").hidden = isNew;
     $("#ed-view").href = isNew ? "#" : `/#/${encodeURIComponent(l.id)}`;
     $("#ed-danger").hidden = isNew;
@@ -488,6 +489,48 @@
     } catch (err) { $("#ed-error").textContent = err.message; }
     btn.disabled = false; btn.textContent = "儲存";
   });
+
+  // ---- 文案產生器：用網站上公開的資料（已經拿掉地址），所以只有上架中的物件能產生 ----
+  const wr = { l: null, p: "ig", v: 0 };
+  const WR_HINT = {
+    ig: "IG 貼文：可以直接貼到貼文說明，標籤在最後面。",
+    threads: "脆每篇最多 500 字、只能放一個主題標籤，所以這版比較短。",
+    591: "591 版本沒有放網址和標籤，聯絡方式請用 591 的欄位。",
+  };
+  function wrRender() {
+    const cfg = window.SITE_CONFIG || {};
+    const t = FZCopy.make(wr.l, wr.p, wr.v, { link: `${location.origin}/#/${encodeURIComponent(wr.l.id)}`, lineId: cfg.lineId, phone: cfg.phone });
+    $("#wr-text").value = t;
+    $("#wr-hint").textContent = WR_HINT[wr.p];
+    $$("[data-wr]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.wr === wr.p)));
+    wrCount();
+  }
+  function wrCount() {
+    const len = [...$("#wr-text").value].length, over = wr.p === "threads" && len > 500;
+    $("#wr-count").textContent = `${len} 字${over ? "，超過脆的 500 字上限，請刪一些" : ""}`;
+    $("#wr-count").classList.toggle("t-bad", over);
+  }
+  async function openWriter(id) {
+    let pub;
+    try { pub = (await fetch("/api/listings", { cache: "no-store" }).then((r) => r.json())).listings.find((x) => x.id === id); } catch {}
+    if (!pub) { toast("這間要先存成「上架」，網站上看得到才能產生文案", true); return; }
+    Object.assign(wr, { l: pub, v: 0 });
+    $("#wr-title").textContent = `產生文案・${pub.id} ${pub.title || ""}`;
+    wrRender();
+    $("#writer").showModal();
+  }
+  $("#ed-text").addEventListener("click", () => openWriter(editing.id));
+  $("#writer").addEventListener("click", async (e) => {
+    const tabBtn = e.target.closest("[data-wr]");
+    if (tabBtn) { wr.p = tabBtn.dataset.wr; wrRender(); return; }
+    if (e.target.closest("[data-wr-close]") || e.target === $("#writer")) { $("#writer").close(); return; }
+    if (e.target.closest("#wr-hook")) { wr.v = (wr.v + 1) % FZCopy.hookCount; wrRender(); return; }
+    if (e.target.closest("#wr-copy")) {
+      try { await navigator.clipboard.writeText($("#wr-text").value); toast("文案已複製"); }
+      catch { $("#wr-text").select(); toast("請按 Ctrl+C（手機長按）複製", true); }
+    }
+  });
+  $("#wr-text").addEventListener("input", wrCount);
 
   $("#ed-copy").addEventListener("click", () => { const src = { ...collect(), id: editing.id }; openEditor(null, src); });
   $("#ed-error").addEventListener("click", (e) => {
