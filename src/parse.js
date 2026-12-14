@@ -1,7 +1,7 @@
 // 把 LINE 傳來的物件文字（記事本格式或「欄位：內容」格式）整理成物件欄位。
 // 只回傳有讀到的欄位；看不懂的地方放進 warnings，讓小幫手回覆時提醒。
 
-export const PARKING_TYPES = ["平面式", "機械式上層", "機械式下層", "機械式平移"];
+export const PARKING_TYPES = ["平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"];
 
 const DISTRICTS = [
   "北屯區", "西屯區", "南屯區", "太平區", "大里區", "霧峰區", "烏日區", "豐原區", "后里區", "石岡區",
@@ -83,8 +83,9 @@ function parseParking(line, out, warn) {
   if (/平移/.test(line)) type = "機械式平移";
   else if (/上層|機械式?上|機上/.test(line)) type = "機械式上層";
   else if (/下層|機械式?下|機下/.test(line)) type = "機械式下層";
+  else if (/中層|機械式?中|機中/.test(line)) type = "機械式中層";
   else if (/平面|平車/.test(line)) type = "平面式";
-  else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、下層還是平移，請補上");
+  else if (/機械/.test(line)) warn.push("車位是機械式，但看不出是上層、中層、下層還是平移，請補上");
   else warn.push("有寫車位，但看不出是平面式還是機械式，請補上");
   if (type) out.parking = type;
   const fee = line.match(/(\d[\d,]*(?:\.\d+)?\s*萬?)\s*元?\s*(?:\/\s*月|每月|一個月)/) || line.match(/(?:另租|另計|加|\+)\s*(\d[\d,]*)/) || line.match(/(\d[\d,]{2,})\s*元/);
