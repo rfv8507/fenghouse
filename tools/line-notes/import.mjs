@@ -124,7 +124,20 @@ function cleanDescription(desc) {
 // address 不在網站公開欄位裡（worker.js PUBLIC_FIELDS），只有後台看得到
 function fullAddressOf(text) {
   const m = String(text).match(/^\s*地址\s*[:：]\s*(.+)$/m);
-  return m ? m[1].trim().replace(/^臺中/, "台中").replace(/\s{2,}/g, " ") : "";
+  return m ? normalizeAddress(m[1]) : "";
+}
+// 地址裡的「數字-數字」＝幾之幾號或幾樓之幾（kaze）：
+//   630-1號 → 630之1號、113-5-1號 → 113之5之1號；3F-8、5樓-3 → 3樓之8；100號7-16 → 100號7樓之16
+//   「1-5樓」是 1 到 5 樓（範圍），不動；巷弄的「6-16巷」不動；4F → 4樓
+export function normalizeAddress(a) {
+  let s = String(a).trim().replace(/^臺中/, "台中").replace(/\s{2,}/g, " ").replace(/[－–—]/g, "-");
+  s = s.replace(/(\d+(?:\s*-\s*\d+)+)\s*號/g, (_, n) => n.split(/\s*-\s*/).join("之") + "號");
+  s = s.replace(/(\d+)\s*[Ff樓]\s*-\s*(\d+)/g, "$1樓之$2");
+  s = s.replace(/號\s*(\d+)\s*-\s*(\d+)(?!\s*\d)(?!\s*[樓Ff])/g, "號$1樓之$2");
+  s = s.replace(/(\d+)\s*[Ff](?![A-Za-z])/g, "$1樓");
+  // 「210巷12 12樓之2」「國光路111之5 5樓」漏了「號」
+  s = s.replace(/([巷弄路街段])\s*(\d+(?:之\d+)*)\s+(\d+\s*樓)/g, "$1$2號$3");
+  return s;
 }
 
 // 標題：記事裡明寫「標題：」而且不是地址就照用；其他用社區名稱／最近地標／優點（place.mjs）
@@ -405,7 +418,7 @@ async function fixPlace(items, state) {
     const legacyAddr = String(old.address || "").replace(/\s/g, "");
     const curAddr = String(cur.address || "").replace(/\s/g, "");
     if (it.data.address && curAddr !== it.data.address.replace(/\s/g, "")) {
-      if (!curAddr || curAddr === legacyAddr || it.data.address.replace(/\s/g, "").startsWith(curAddr)) next.address = it.data.address;
+      if (!curAddr || curAddr === legacyAddr || it.data.address.replace(/\s/g, "").startsWith(curAddr) || normalizeAddress(cur.address).replace(/\s/g, "") === it.data.address.replace(/\s/g, "")) next.address = it.data.address;
       else keptList.push(`${st.id} 地址「${cur.address}」（後台改過，沒動；記事上是「${it.data.address}」）`);
     }
     const t = cur.title || "";
