@@ -172,8 +172,9 @@ function statusOf(fields, text) {
 // 同一間（同完整地址＋同標題＋同樓層＋同房號＋同租金）貼了好幾次時，只留最新的一則，其他則的照片併進來
 // （例如同一棟分成兩則記事、各放不同房型的照片）
 // 地址比對用：去掉空白、縣市，全形數字轉半形（「台中市南區忠明南路1108號」→「南區忠明南路1108號」）
+// 「630-1號」和「630之1號」算同一個地址（LINE 小幫手照原文存「-」，匯入程式改成「之」）
 function addrKey(s) {
-  return String(s || "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  return normalizeAddress(String(s || "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)))
     .replace(/\s|[，,。]/g, "").replace(/^(?:台|臺)中市/, "").replace(/臺/g, "台");
 }
 
