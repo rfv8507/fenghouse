@@ -247,7 +247,8 @@ async function login() {
 
 async function api(cookie, method, p, body, type = "application/json") {
   const res = await fetch(`${SITE}/api/admin/${p}`, {
-    method, headers: { cookie, "content-type": type }, body: type === "application/json" && body ? JSON.stringify(body) : body,
+    // x-fz-bulk：批次匯入，網站不要因為這些物件上架就逐筆推 LINE 通知（省 LINE 額度）
+    method, headers: { cookie, "content-type": type, "x-fz-bulk": "1" }, body: type === "application/json" && body ? JSON.stringify(body) : body,
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(out.error || out.detail || `HTTP ${res.status}`), { status: res.status, detail: out.detail });
