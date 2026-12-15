@@ -111,7 +111,7 @@
           <p><button type="button" class="link danger-link" id="th-token-del">移除授權碼（改回 LINE 草稿）</button></p>
           <ol class="th-steps">
             <li>到 <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">Meta for Developers</a> 建立應用程式，用途選「存取 Threads API」。</li>
-            <li>用途的權限加上 <code>threads_basic</code>、<code>threads_content_publish</code>。</li>
+            <li>用途的權限加上 <code>threads_basic</code>、<code>threads_content_publish</code>、<code>threads_manage_replies</code>（網址放在第二則留言要用）。</li>
             <li>「應用程式角色」新增 Threads 測試人員（填你的 Threads 帳號），再到 Threads App「設定 → 帳號 → 網站權限 → 邀請」按接受。</li>
             <li>用「User Token Generator」產生授權碼貼到上面。如果拿到的是 1 小時的短效授權碼，連同應用程式設定裡的「Threads 應用程式密鑰」一起貼，網站會換成 60 天的，之後自動續期。</li>
           </ol>

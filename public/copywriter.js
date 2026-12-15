@@ -58,6 +58,63 @@
     if (l.mrt) t.push(`#${l.mrt.replace(/站$/, "")}捷運`);
     return [...new Set(t)];
   }
+
+  // ---------- 脆（Threads）：參考在地租屋帳號的寫法 ----------
+  // 第 1 行：行政區｜商圈或地標｜幾房（可寵物）
+  // 第 2 行：🉑租補、報稅、入籍｜格局
+  // 接著 2~3 句口語介紹，最後「—」和公司、證號。網址另外放在第二則留言（threadsReply）。
+  const pick = (arr, v) => arr[((v % arr.length) + arr.length) % arr.length];
+  const desc = (l) => String(l.description || "");
+  function area(l) {
+    const loc = String(l.location || "").replace(/^近/, "");
+    return loc && loc.length <= 12 ? loc : "";
+  }
+  function kindShort(l) {
+    if (l.type === "整層住家") return n(l.rooms) ? `${l.rooms}房` : "整層";
+    if (/套房/.test(l.type || "")) return "套房";
+    return l.type || (n(l.rooms) ? `${l.rooms}房` : "好房");
+  }
+  function flags(l) {
+    const out = [];
+    if (has(l, "可申請租補")) out.push("租補");
+    if (/報稅/.test(desc(l)) || has(l, "可報稅")) out.push("報稅");
+    if (has(l, "可入籍")) out.push("入籍");
+    return out;
+  }
+  function casual(l, v) {
+    const d = desc(l), eq = l.equipment || [], lines = [];
+    // 第一句：屋況或採光
+    const kw = (/整面窗|大面窗|落地窗/.exec(d) || [])[0];
+    if (kw) lines.push(pick([`說實話這間${kw}，採光真的很加分✨`, `說實話${kw}的採光真的沒在客氣✨`], v));
+    else if (/採光/.test(d)) lines.push(pick([`說實話這間採光真的很加分✨`, `說實話採光真的沒在客氣✨`, `說實話白天根本不用開燈，採光超好✨`], v));
+    else if (/景觀|視野|面公園|夜景/.test(d) || has(l, "高樓層")) lines.push(pick([`說實話這個視野真的沒在客氣✨`, `說實話高樓層看出去整個很開闊✨`], v));
+    else if (/全新|新裝潢|翻新|首次出租|首批/.test(d)) lines.push(pick([`說實話屋況新到可以直接入住✨`, `說實話全新的就是不一樣，乾淨又好住✨`], v));
+    else lines.push(pick([`說實話這個條件在${short(l.district) || "台中"}真的不好找✨`, `說實話這間住起來真的很舒服✨`, `說實話這個價位能住到這樣很有誠意✨`], v));
+    // 第二句：設備、收納
+    const big = ["洗衣機", "冰箱", "冷氣"].filter((x) => eq.includes(x));
+    if (/系統櫃/.test(d)) lines.push(pick([`系統櫃收好收滿，東西再多都有地方塞🤣`, `系統櫃都做好了，收納完全不用煩惱🤣`], v));
+    else if (/獨洗|獨立洗衣/.test(d)) lines.push(`獨洗${eq.includes("冰箱") ? "、冰箱" : ""}都有，一個人住剛剛好💕`);
+    else if (big.length >= 2) lines.push(pick([`${big.join("、")}都有，拎包就能入住💕`, `${big.join("、")}都幫你準備好了，人來就好💕`], v));
+    else if (has(l, "可開伙")) lines.push(`可以開伙，自己煮省很大🤣`);
+    // 第三句：寵物、車位、交通
+    if (pets(l).length) lines.push(pick([`還可寵物，毛孩也能一起搬進來🤣`, `毛孩也可以一起住，這點真的很難得🐶`], v));
+    else if (l.parking && l.parking !== "無") {
+      const car = /平面/.test(l.parking) ? "平車" : "機械車位";
+      lines.push(`${car}🚗${n(l.parkingFee) ? "也可以另租" : (l.includes || []).includes("管理費") ? "含管理費" : "含在租金裡"}，住起來就是一個舒服`);
+    } else if (l.mrt) lines.push(`走路就到${String(l.mrt).replace(/站?$/, "站")}，通勤超方便🚇`);
+    else if ((l.includes || []).includes("管理費")) lines.push(`含管理費，住起來就是一個舒服`);
+    return lines.slice(0, 3);
+  }
+  function threadsMain(l, v = 0) {
+    const head = [l.district || "台中", area(l), `${pets(l).includes("可養寵物") ? "可寵物" : pets(l).length ? "可養貓" : ""}${kindShort(l)}`].filter(Boolean).join("｜");
+    const fl = flags(l);
+    const layout = `${l.layout || kindShort(l)}${has(l, "有陽台") && !/陽台/.test(l.layout || "") ? "1陽台" : ""}`;
+    return [head, `${fl.length ? `🉑${fl.join("、")}｜` : ""}${layout}`, ...casual(l, v), "—", ...FOOTER].join("\n");
+  }
+  // 第二則留言：網址（網站物件頁，預覽會顯示標題、月總和照片）
+  function threadsReply(l, link) {
+    return `詳細資訊點擊下方連結查看🔗\n${l.id} ${link}`;
+  }
   const firstLines = (s, max) => String(s || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).slice(0, max);
 
   function make(l, platform, variant = 0, cfg = {}) {
@@ -67,22 +124,10 @@
     const spec = [size(l), floor(l), l.building, l.gender && l.gender !== "男女皆可" ? `限${l.gender.replace(/^限/, "")}` : ""].filter(Boolean).join("｜");
     const h = highlights(l);
     if (platform === "threads") {
-      // 脆：短、口語，只放一個主題標籤；最下面放公司與經紀人證號
-      return [
-        hook,
-        "",
-        `${spec}`,
-        `每月 ${fmt(monthly(l))} 元${(l.includes || []).includes("管理費") || !n(l.mgmtFee) ? "" : "（含管理費）"}`,
-        h.length ? `✔ ${h.slice(0, 4).join("　✔ ")}` : "",
-        "",
-        link ? `照片和細節👉 ${link}` : "",
-        contact.length ? `想看房私訊或加 ${contact.join("／")}` : "",
-        "",
-        "#台中租屋",
-        "",
-        "—",
-        ...FOOTER,
-      ].join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      // 脆：短、口語（「說實話…」），網址放在第二則留言；最下面放公司與經紀人證號
+      const main = threadsMain(l, variant);
+      if (cfg.inlineLink && link) return main.replace("\n—\n", `\n${threadsReply(l, link)}\n\n—\n`);
+      return main;
     }
     if (platform === "591") {
       // 591：條列清楚、不放外部連結和標籤
@@ -126,5 +171,5 @@
     ].join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
-  globalThis.FZCopy = { make, hookCount: 5 };
+  globalThis.FZCopy = { make, threadsReply, hookCount: 5 };
 })();
