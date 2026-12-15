@@ -50,6 +50,7 @@ export default {
       if (p === "/api/listings" && request.method === "GET") return await publicListings(env);
       if (p === "/api/hit" && request.method === "POST") return await hit(request, env);
       if (p.startsWith("/photos/") && request.method === "GET") return await getPhoto(env, p.slice(8));
+      if (p.startsWith("/l/") && request.method === "GET") return await sharePage(env, url, decodeURIComponent(p.slice(3)));
       if (p === "/api/line/webhook" && request.method === "POST") return await lineWebhook(request, env, ctx, core);
       if (p === "/api/tally/webhook" && request.method === "POST") return await tallyWebhook(request, env, ctx);
       if (p === "/api/admin/login" && request.method === "POST") return await login(request, env);
@@ -234,6 +235,33 @@ async function getPhoto(env, key) {
   return new Response(value, {
     headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=31536000, immutable" },
   });
+}
+
+// ---------- 分享網址 /l/A123 ----------
+// Threads、LINE、FB 抓預覽時看得到這間的標題、月總和照片；一般人打開會直接轉到物件頁 /#/A123
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function sharePage(env, url, id) {
+  const l = /^[\w-]{1,20}$/.test(id) ? await readOne(env, id.toUpperCase()) : null;
+  const target = l && l.status === PUBLIC_STATUS ? `/#/${encodeURIComponent(l.id)}` : "/";
+  let title = "豐找房｜台中租屋", desc = "豐找房，陪你一起找好房。台中租屋，每天更新可租物件。", img = `${url.origin}/assets/og-share.jpg`;
+  if (l && l.status === PUBLIC_STATUS) {
+    const v = publicView(l), num = (x) => Number(x) || 0;
+    const total = num(v.rent) + ((v.includes || []).includes("管理費") ? 0 : num(v.mgmtFee));
+    const kind = v.type === "整層住家" && num(v.rooms) ? `${v.rooms}房` : v.type || "";
+    title = `${[v.district, v.location].filter(Boolean).join("・")} ${kind}出租｜月總 $${total.toLocaleString("en-US")}｜豐找房`;
+    desc = [v.title, v.layout, num(v.sizePing) ? `${v.sizePing} 坪` : "", ...(v.features || []).slice(0, 4)].filter(Boolean).join("｜");
+    const ph = (v.photos || [])[0];
+    if (ph) img = /^https?:/.test(ph) ? ph : url.origin + ph;
+  }
+  const html = `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<title>${escHtml(title)}</title>
+<meta property="og:type" content="website"><meta property="og:site_name" content="豐找房">
+<meta property="og:title" content="${escHtml(title)}"><meta property="og:description" content="${escHtml(desc)}">
+<meta property="og:image" content="${escHtml(img)}"><meta property="og:url" content="${escHtml(url.origin + url.pathname)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta http-equiv="refresh" content="0;url=${escHtml(target)}">
+</head><body><script>location.replace(${JSON.stringify(target)})</script><a href="${escHtml(target)}">${escHtml(title)}</a></body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" } });
 }
 
 // ---------- 觀看人數 ----------

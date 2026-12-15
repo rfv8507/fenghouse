@@ -249,6 +249,7 @@
     $("#th-token-status").innerHTML = d.connected
       ? `<span class="t-ok">已連上</span>${d.username ? ` @${esc(d.username)}` : ""}${d.expiresAt ? `，授權到 ${esc(dTW(d.expiresAt))}（每 5 天自動續期）` : ""}`
       : `還沒貼上授權碼。`;
+    if (d.connected && d.via !== "buffer" && d.noReply) $("#th-token-status").innerHTML += `<br><span class="t-bad">目前網址放在貼文裡</span>：授權碼沒有留言權限。要把網址改放在第二則留言，請在 Meta 應用程式的權限加上 threads_manage_replies，再重新產生授權碼貼上。`;
     $("#th-token-del").hidden = !d.connected;
     $("#th-log").innerHTML = d.log.length ? `<ul class="th-log">${d.log.map((x) => `<li>${esc(tTW(x.at))}　${esc(x.id)} ${esc(x.title)}　${x.ok ? `<span class="t-ok">成功</span>${x.permalink ? ` <a href="${esc(x.permalink)}" target="_blank" rel="noopener">看貼文</a>` : ""}` : `<span class="t-bad">失敗：${esc(x.error || "")}</span>`}</li>`).join("")}</ul>` : `<p class="hint">還沒有發文紀錄。</p>`;
     if (!d.connected && !$("#th-settings").dataset.touched) $("#th-settings").open = !d.lineReady;
@@ -758,12 +759,13 @@
   const wr = { l: null, p: "ig", v: 0 };
   const WR_HINT = {
     ig: "IG 貼文：可以直接貼到貼文說明，標籤在最後面。",
-    threads: "脆每篇最多 500 字、只能放一個主題標籤，所以這版比較短。",
+    threads: "脆的寫法：第一行區域和房型、口語介紹、最下面是公司和證號。自動發文會把網址放在第二則留言；手動貼可以把網址那兩行剪下來，發完再留言貼上。",
     591: "591 版本沒有放網址和標籤，聯絡方式請用 591 的欄位。",
   };
   function wrRender() {
     const cfg = window.SITE_CONFIG || {};
-    const t = FZCopy.make(wr.l, wr.p, wr.v, { link: `${location.origin}/#/${encodeURIComponent(wr.l.id)}`, lineId: cfg.lineId, phone: cfg.phone });
+    const link = wr.p === "threads" ? `${location.origin}/l/${encodeURIComponent(wr.l.id)}` : `${location.origin}/#/${encodeURIComponent(wr.l.id)}`;
+    const t = FZCopy.make(wr.l, wr.p, wr.v, { link, lineId: cfg.lineId, phone: cfg.phone, inlineLink: true });
     $("#wr-text").value = t;
     $("#wr-hint").textContent = WR_HINT[wr.p];
     $$("[data-wr]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.wr === wr.p)));

@@ -26,7 +26,7 @@ const TOKEN_DAYS = 60;
 const REFRESH_EVERY = 5 * 864e5;
 const MAX_PHOTOS = 10;
 const LOG_MAX = 100;
-const NEW_HOOK = 2; // copywriter.js 開頭第 3 種是「剛上架✨」
+const TOPIC = "台中租屋"; // 主題標籤（Threads 一篇只能一個）
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tw = (d = new Date()) => new Date(d.getTime() + 8 * 3600e3);
@@ -95,6 +95,7 @@ export async function saveToken(env, raw, appSecret) {
   if (r) Object.assign(rec, r);
   await putJson(env, "threads:token", rec);
   await stPut(env, "threads:error", "");
+  await stPut(env, "threads:noReply", "");
   return rec;
 }
 async function refresh(token) {
@@ -172,26 +173,21 @@ function tLen(s) {
   return n;
 }
 function fit(text, max = 490) {
-  if (tLen(text) <= max) return text;
+  // 太長時從口語介紹的最後一句開始拿掉；第 1、2 行和最下面的公司、證號一定保留
   const lines = text.split("\n");
-  // 先拿掉特色那行裡比較後面的項目，再不行就截斷第一行
-  const hi = lines.findIndex((x) => x.startsWith("✔"));
-  if (hi >= 0) { lines.splice(hi, 1); text = lines.join("\n").replace(/\n{3,}/g, "\n\n"); }
-  // 還是太長：縮短第一行（開頭），最後才整段截斷
-  const ls = text.split("\n");
-  while (tLen(ls.join("\n")) > max && [...ls[0]].length > 12) ls[0] = [...ls[0]].slice(0, -2).join("").replace(/…$/, "") + "…";
-  text = ls.join("\n");
-  // 最後手段：拿掉「想看房私訊」那行（公司與證號一定要留在最下面）
-  if (tLen(text) > max) text = text.split("\n").filter((x) => !x.startsWith("想看房")).join("\n").replace(/\n{3,}/g, "\n\n");
-  return text;
+  while (tLen(lines.join("\n")) > max) {
+    const end = lines.indexOf("—"), i = (end > 0 ? end : lines.length) - 1;
+    if (i < 2) break;
+    lines.splice(i, 1);
+  }
+  return lines.join("\n");
 }
-export function draftFor(l, origin, variant) {
-  // 開頭隨機換；「剛上架」那句只給 7 天內上架的物件用
-  const fresh = l.listedAt && Date.now() - Date.parse(l.listedAt) < 7 * 864e5;
-  const pool = Array.from({ length: globalThis.FZCopy.hookCount || 1 }, (_, i) => i).filter((i) => fresh || i !== NEW_HOOK);
-  const v = variant ?? pool[Math.floor(Math.random() * pool.length)];
-  const link = origin ? `${origin}/#/${encodeURIComponent(l.id)}` : "";
-  return fit(globalThis.FZCopy.make(l, "threads", v, { link, lineId: SITE.lineId, phone: SITE.phone }));
+const VARIANTS = 5;
+export const shareLink = (origin, id) => (origin ? `${origin}/l/${encodeURIComponent(id)}` : "");
+// inline：網址直接放在貼文裡（LINE 草稿、不能留言時）；否則網址放在第二則留言
+export function draftFor(l, origin, variant, inline = true) {
+  const v = variant ?? Math.floor(Math.random() * VARIANTS);
+  return fit(globalThis.FZCopy.make(l, "threads", v, { link: shareLink(origin, l.id), inlineLink: inline }));
 }
 // Threads 只吃 JPG、PNG，照片網址要完整（含網域）
 function photoUrls(l, origin) {
@@ -212,8 +208,13 @@ async function waitReady(token, id, tries = 12) {
 }
 export async function publish(env, t, l, origin) {
   const user = await ensureUser(env, t);
-  const text = draftFor(l, origin);
+  const link = shareLink(origin, l.id);
+  // 網址放在第二則留言（像在地租屋帳號那樣）；授權碼沒有留言權限時改放在貼文裡
+  const replyOk = !!link && !(await stGet(env, "threads:noReply"));
+  const text = draftFor(l, origin, undefined, !replyOk);
   const photos = photoUrls(l, origin);
+  // 主題標籤不被接受時，改成不加標籤再試一次
+  const create = (p) => call("POST", `${user}/threads`, t.token, { ...p, topic_tag: TOPIC }).catch(() => call("POST", `${user}/threads`, t.token, p));
   let id;
   if (photos.length >= 2) {
     const kids = [];
@@ -223,18 +224,28 @@ export async function publish(env, t, l, origin) {
     }
     if (kids.length >= 2) {
       await sleep(15000);
-      id = (await call("POST", `${user}/threads`, t.token, { media_type: "CAROUSEL", children: kids.join(","), text })).id;
+      id = (await create({ media_type: "CAROUSEL", children: kids.join(","), text })).id;
     } else if (kids.length === 1) photos.splice(1);
   }
-  if (!id && photos.length) id = (await call("POST", `${user}/threads`, t.token, { media_type: "IMAGE", image_url: photos[0], text })).id;
-  if (!id) {
-    const link = origin ? `${origin}/#/${encodeURIComponent(l.id)}` : "";
-    id = (await call("POST", `${user}/threads`, t.token, { media_type: "TEXT", text, ...(link ? { link_attachment: link } : {}) })).id;
-  }
+  if (!id && photos.length) id = (await create({ media_type: "IMAGE", image_url: photos[0], text })).id;
+  if (!id) id = (await create({ media_type: "TEXT", text, ...(link && !replyOk ? { link_attachment: link } : {}) })).id;
   await waitReady(t.token, id);
   const pub = await call("POST", `${user}/threads_publish`, t.token, { creation_id: id });
   const info = await call("GET", pub.id, t.token, { fields: "permalink" }).catch(() => ({}));
-  return { postId: pub.id, permalink: info.permalink || "", photos: photos.length };
+  const out = { postId: pub.id, permalink: info.permalink || "", photos: photos.length };
+  if (replyOk) {
+    try {
+      const r = await call("POST", `${user}/threads`, t.token, { media_type: "TEXT", text: globalThis.FZCopy.threadsReply(l, link), reply_to_id: pub.id, link_attachment: link });
+      await waitReady(t.token, r.id, 6);
+      await call("POST", `${user}/threads_publish`, t.token, { creation_id: r.id });
+      out.reply = true;
+    } catch (err) {
+      // 多半是授權碼沒有 threads_manage_replies：之後改把網址放在貼文裡
+      out.replyError = String(err?.message || err);
+      await stPut(env, "threads:noReply", "1");
+    }
+  }
+  return out;
 }
 
 async function record(env, today, l, result) {
@@ -347,7 +358,7 @@ export async function threadsAdmin(request, env, path, deps) {
       cfg: await getCfg(env), today, hour: twHour(),
       connected: !!t, source: t?.source || "", username: t?.username || "", expiresAt: t?.expiresAt || null, refreshedAt: t?.refreshedAt || null,
       plan, log: (await getJson(env, "threads:log", [])).slice(0, 30), error: err && err.message ? err : null,
-      lineReady: !!env.LINE_CHANNEL_ACCESS_TOKEN,
+      lineReady: !!env.LINE_CHANNEL_ACCESS_TOKEN, noReply: !!(await stGet(env, "threads:noReply")),
     };
   }
   if (path === "threads/config" && method === "PUT") {
