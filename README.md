@@ -62,8 +62,7 @@ GitHub 推到 `main` 後，Cloudflare Workers Builds 會自動部署。
 - 文案用後台文案產生器的「脆」版本（開頭隨機換），附最多 10 張照片（只用 JPG、PNG）和網站物件頁連結。
 - 後台「Threads 每日行銷」：開關、今天挑了哪幾間、立刻發下一篇、重新挑、發文時段與篇數、發文紀錄。
 - 授權：Meta for Developers 建立 Threads 應用程式，把自己加成 Threads 測試人員，產生授權碼貼到後台。授權碼存在 D1，每 5 天自動續期（60 天有效）。
-- 申請不到 Meta 開發者帳號時，可以改用 Buffer 代發：Buffer 免費帳號連上 Threads，在 Settings → API 產生 API Key 貼到後台。每篇最多 4 張照片（免費方案每 30 天 1,000 次 API 呼叫），排在 2 分鐘後由 Buffer 發出。
-- 還沒連線時，每天第一個時段改由 LINE 小幫手把當天的草稿傳給你。
+- 還沒貼授權碼時，每天第一個時段改由 LINE 小幫手把當天的草稿傳給你。
 - 發文失敗會用 LINE 通知（一天最多一次）；全部發完會用 LINE 傳當天的貼文連結（可在設定關掉）。
 - 程式在 `src/threads.js`，Worker 每小時整點執行一次（`wrangler.jsonc` 的第二個 cron）。
 

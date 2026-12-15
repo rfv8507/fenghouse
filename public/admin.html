@@ -101,24 +101,14 @@
             <label class="check-line"><input name="notify" type="checkbox"> 每天發完用 LINE 告訴我</label>
             <button type="submit" class="btn small primary">儲存設定</button>
           </form>
-          <h3 class="th-h">Threads 授權碼（Meta 開發者）</h3>
+          <h3 class="th-h">Threads 授權碼</h3>
           <p id="th-token-status"></p>
           <form id="th-token" class="inq-add">
             <label class="grow">授權碼（Access Token）<input name="token" type="password" autocomplete="off" placeholder="貼上整段授權碼"></label>
             <label>應用程式密鑰（可不填）<input name="appSecret" type="password" autocomplete="off" placeholder="Threads App Secret"></label>
             <button type="submit" class="btn small primary">儲存授權碼</button>
           </form>
-          <p><button type="button" class="link danger-link" id="th-token-del">移除連線（改回 LINE 草稿）</button></p>
-          <h3 class="th-h">申請不到 Meta 開發者帳號？改用 Buffer 代發</h3>
-          <form id="th-buffer" class="inq-add">
-            <label class="grow">Buffer API Key<input name="apiKey" type="password" autocomplete="off" placeholder="貼上 Buffer 的 API Key"></label>
-            <button type="submit" class="btn small primary">儲存並連線</button>
-          </form>
-          <ol class="th-steps">
-            <li>到 <a href="https://buffer.com/" target="_blank" rel="noopener">Buffer</a> 註冊免費帳號。</li>
-            <li>按「Connect channel」選 Threads，用你的 Threads（Instagram）帳號登入。</li>
-            <li>到 <a href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener">Settings → API</a> 產生 API Key（只會顯示一次），複製貼到上面。</li>
-          </ol>
+          <p><button type="button" class="link danger-link" id="th-token-del">移除授權碼（改回 LINE 草稿）</button></p>
           <ol class="th-steps">
             <li>到 <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">Meta for Developers</a> 建立應用程式，用途選「存取 Threads API」。</li>
             <li>用途的權限加上 <code>threads_basic</code>、<code>threads_content_publish</code>。</li>

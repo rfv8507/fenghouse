@@ -233,9 +233,8 @@
     th = d;
     $("#th-box").hidden = false;
     $("#th-enabled").checked = d.cfg.enabled;
-    const who = d.username ? `到 ${d.via === "buffer" ? "" : "@"}${esc(d.username)}` : "";
     const mode = d.connected
-      ? `<span class="t-ok">自動發文</span>${who}${d.via === "buffer" ? "（透過 Buffer）" : ""}`
+      ? `<span class="t-ok">自動發文</span>${d.username ? `到 @${esc(d.username)}` : ""}`
       : d.lineReady ? `<span>LINE 草稿模式</span>（還沒貼 Threads 授權碼，每天由 LINE 小幫手傳草稿給你）` : `<span class="t-bad">還沒設定</span>：請貼上 Threads 授權碼，或先設定 LINE 小幫手`;
     $("#th-status").innerHTML = d.cfg.enabled ? `${mode}・每天 ${d.cfg.min === d.cfg.max ? d.cfg.min : `${d.cfg.min}~${d.cfg.max}`} 篇` : `已關閉`;
     const slots = d.plan?.slots || [];
@@ -247,9 +246,7 @@
     $("#th-post").hidden = !d.connected;
     const f = $("#th-cfg");
     f.hours.value = d.cfg.hours.join(", "); f.min.value = d.cfg.min; f.max.value = d.cfg.max; f.cooldown.value = d.cfg.cooldown; f.notify.checked = d.cfg.notify;
-    $("#th-token-status").innerHTML = d.connected && d.via === "buffer"
-      ? `<span class="t-ok">已透過 Buffer 連上</span>${d.username ? ` ${esc(d.username)}` : ""}（不需要授權碼）`
-      : d.connected
+    $("#th-token-status").innerHTML = d.connected
       ? `<span class="t-ok">已連上</span>${d.username ? ` @${esc(d.username)}` : ""}${d.expiresAt ? `，授權到 ${esc(dTW(d.expiresAt))}（每 5 天自動續期）` : ""}`
       : `還沒貼上授權碼。`;
     $("#th-token-del").hidden = !d.connected;
@@ -262,7 +259,7 @@
     toast("發文中，大約要 30 秒到 1 分鐘…");
     try {
       const r = await api("threads/post", { method: "POST", body: JSON.stringify({ id }) });
-      toast(r.via === "buffer" ? `${r.id} 已交給 Buffer，2 分鐘內會發到 Threads` : `${r.id} 已發到 Threads`);
+      toast(`${r.id} 已發到 Threads`);
     } catch (err) { toast(err.message, true); }
     btn.disabled = false;
     reloadThreads();
@@ -301,17 +298,8 @@
     } catch (err) { toast(err.message, true); }
     btn.disabled = false;
   });
-  $("#th-buffer").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const f = e.target, btn = e.submitter; btn.disabled = true;
-    try {
-      const r = await api("threads/buffer", { method: "POST", body: JSON.stringify({ apiKey: f.apiKey.value }) });
-      f.reset(); toast(`已透過 Buffer 連上 Threads${r.username ? `：${r.username}` : ""}`); reloadThreads();
-    } catch (err) { toast(err.message, true); }
-    btn.disabled = false;
-  });
   $("#th-token-del").addEventListener("click", async () => {
-    if (!confirm("移除 Threads 連線？之後會改成每天用 LINE 傳草稿。")) return;
+    if (!confirm("移除 Threads 授權碼？之後會改成每天用 LINE 傳草稿。")) return;
     try { await api("threads/token", { method: "DELETE" }); toast("已移除"); reloadThreads(); } catch (err) { toast(err.message, true); }
   });
 
