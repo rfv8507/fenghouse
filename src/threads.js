@@ -3,7 +3,6 @@
 //
 // 兩種模式：
 //   自動發文：後台貼上 Threads 授權碼（長效 access token）後，網站自己發，授權每週自動續期。
-//   透過 Buffer：申請不到 Meta 開發者帳號時，改在 Buffer 連 Threads，後台貼 Buffer 的 API Key，由 Buffer 代發。
 //   LINE 草稿：還沒貼授權碼時，每天第一個時段由 LINE 小幫手把當天的文案傳給你，自己貼到 Threads。
 //
 // 狀態都存在 D1 的 line_state：
@@ -109,7 +108,6 @@ async function refresh(token) {
 }
 // 每天試著續期一次（距離上次續期超過 5 天才續），授權碼就不會過期
 async function keepAlive(env, t) {
-  if (t.kind === "buffer") return t;
   if (Date.now() - (t.lastTry || 0) < 864e5 || Date.now() - (t.refreshedAt || 0) < REFRESH_EVERY) return t;
   const r = await refresh(t.token);
   const rec = { ...t, ...(r || {}), lastTry: Date.now() };
@@ -212,7 +210,6 @@ async function waitReady(token, id, tries = 12) {
   }
 }
 export async function publish(env, t, l, origin) {
-  if (t.kind === "buffer") return publishBuffer(t, l, origin);
   const user = await ensureUser(env, t);
   const text = draftFor(l, origin);
   const photos = photoUrls(l, origin);
@@ -275,59 +272,6 @@ async function postOne(env, t, l, today, origin) {
     await reportError(env, today, result.error, err?.auth);
     return result;
   }
-}
-
-// ---------- Buffer（代發到 Threads） ----------
-// 免費方案：每 30 天 1,000 次 API 呼叫，所以每篇最多 4 張照片（上傳 4 次＋發文 1 次）
-const BUFFER_API = "https://api.buffer.com";
-const BUFFER_PHOTOS = 4;
-const gqlStr = (v) => JSON.stringify(String(v));
-async function buffer(apiKey, query) {
-  const res = await fetch(BUFFER_API, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ query }) });
-  const d = await res.json().catch(() => ({}));
-  if (res.status === 401 || res.status === 403) throw Object.assign(new Error("Buffer API Key 無效，請到後台重新貼上"), { auth: true });
-  if (!res.ok || d.errors?.length) throw new Error(`Buffer 回應錯誤：${d.errors?.[0]?.message || `HTTP ${res.status}`}`);
-  return d.data;
-}
-export async function saveBuffer(env, raw) {
-  const apiKey = String(raw || "").trim().replace(/^["'“”]+|["'“”]+$/g, "").replace(/^Bearer\s+/i, "").trim();
-  if (apiKey.length < 10) throw Object.assign(new Error("API Key 看起來不完整，請整段複製貼上"), { status: 400 });
-  let orgs;
-  try { orgs = (await buffer(apiKey, "query { account { organizations { id name } } }")).account.organizations; }
-  catch (err) { throw Object.assign(new Error(err.auth ? "這個 Buffer API Key 不能用，請到 Buffer「Settings → API」重新產生" : err.message), { status: 400 }); }
-  for (const o of orgs || []) {
-    const { channels } = await buffer(apiKey, `query { channels(input: { organizationId: ${gqlStr(o.id)} }) { id name displayName service isLocked } }`);
-    const ch = (channels || []).find((c) => /threads/i.test(c.service) && !c.isLocked);
-    if (ch) {
-      const rec = { kind: "buffer", token: apiKey, orgId: o.id, channelId: ch.id, username: ch.name || ch.displayName || "", savedAt: Date.now() };
-      await putJson(env, "threads:token", rec);
-      await stPut(env, "threads:error", "");
-      return rec;
-    }
-  }
-  throw Object.assign(new Error("Buffer 裡還沒有連上 Threads：請先在 Buffer 按「Connect channel → Threads」用你的 Threads 帳號登入"), { status: 400 });
-}
-async function bufferUpload(t, url) {
-  const res = await fetch("https://uploads.buffer.com/uploads/url", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${t.token}`, prefer: "wait=30" },
-    body: JSON.stringify({ url, metadata: { name: url.split("/").pop().split("?")[0], organizationId: t.orgId } }),
-  }).catch(() => null);
-  const d = res ? await res.json().catch(() => ({})) : {};
-  return res?.ok && d.id && (d.status || "ready") === "ready" ? d.id : null;
-}
-async function publishBuffer(t, l, origin) {
-  const text = draftFor(l, origin);
-  const ids = [];
-  for (const url of photoUrls(l, origin).slice(0, BUFFER_PHOTOS)) { const id = await bufferUpload(t, url); if (id) ids.push(id); }
-  // 排在 2 分鐘後，由 Buffer 發出
-  const dueAt = new Date(Date.now() + 2 * 60e3).toISOString();
-  const assets = ids.length ? `, assets: [${ids.map((id) => `{ image: { id: ${gqlStr(id)} } }`).join(", ")}]` : "";
-  const d = await buffer(t.token, `mutation { createPost(input: { text: ${gqlStr(text)}, channelId: ${gqlStr(t.channelId)}, schedulingType: automatic, mode: customScheduled, dueAt: ${gqlStr(dueAt)}${assets} }) {
-    ... on PostActionSuccess { post { id dueAt } } ... on MutationError { message } } }`);
-  const r = d.createPost || {};
-  if (!r.post) throw new Error(`Buffer 沒有接受這篇：${r.message || "原因不明"}`);
-  return { postId: r.post.id, permalink: "", photos: ids.length, via: "buffer" };
 }
 
 // ---------- 每小時執行一次 ----------
@@ -400,7 +344,7 @@ export async function threadsAdmin(request, env, path, deps) {
     const err = await getJson(env, "threads:error", null);
     return {
       cfg: await getCfg(env), today, hour: twHour(),
-      connected: !!t, source: t?.source || "", via: t?.kind || "threads", username: t?.username || "", expiresAt: t?.expiresAt || null, refreshedAt: t?.refreshedAt || null,
+      connected: !!t, source: t?.source || "", username: t?.username || "", expiresAt: t?.expiresAt || null, refreshedAt: t?.refreshedAt || null,
       plan, log: (await getJson(env, "threads:log", [])).slice(0, 30), error: err && err.message ? err : null,
       lineReady: !!env.LINE_CHANNEL_ACCESS_TOKEN,
     };
@@ -415,11 +359,6 @@ export async function threadsAdmin(request, env, path, deps) {
     const { token, appSecret } = await request.json().catch(() => ({}));
     const rec = await saveToken(env, token, appSecret);
     return { ok: true, username: rec.username, expiresAt: rec.expiresAt };
-  }
-  if (path === "threads/buffer" && method === "POST") {
-    const { apiKey } = await request.json().catch(() => ({}));
-    const rec = await saveBuffer(env, apiKey);
-    return { ok: true, username: rec.username };
   }
   if (path === "threads/token" && method === "DELETE") {
     await stPut(env, "threads:token", "");
