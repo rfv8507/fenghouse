@@ -67,7 +67,7 @@
     const spec = [size(l), floor(l), l.building, l.gender && l.gender !== "男女皆可" ? `限${l.gender.replace(/^限/, "")}` : ""].filter(Boolean).join("｜");
     const h = highlights(l);
     if (platform === "threads") {
-      // 脆：短、口語，只放一個主題標籤
+      // 脆：短、口語，只放一個主題標籤；最下面放公司與經紀人證號
       return [
         hook,
         "",
@@ -79,6 +79,9 @@
         contact.length ? `想看房私訊或加 ${contact.join("／")}` : "",
         "",
         "#台中租屋",
+        "",
+        "—",
+        ...FOOTER,
       ].join("\n").replace(/\n{3,}/g, "\n\n").trim();
     }
     if (platform === "591") {
