@@ -366,6 +366,21 @@ async function admin(request, env, path) {
 
   if (path === "check" && method === "POST") return json(await dailyCheck(env));
 
+  // 外部工具（電腦上的每日檢查）把摘要用 LINE 傳給已綁定的管理者。
+  // 每天（台灣時間）最多 5 則，避免程式出錯時把 LINE 每月則數用光
+  if (path === "notify" && method === "POST") {
+    const { text } = await request.json().catch(() => ({}));
+    const msg = String(text || "").trim();
+    if (!msg) return json({ error: "text 不能是空的" }, 400);
+    if (!lineConfigured(env)) return json({ error: "LINE 小幫手還沒設定" }, 400);
+    const day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+    const used = Number(await stGet(env, `notify:${day}`)) || 0;
+    if (used >= 5) return json({ error: "今天已經傳了 5 則，明天再傳" }, 429);
+    await stPut(env, `notify:${day}`, String(used + 1), 2 * 86400);
+    const sent = await pushToAdmins(env, msg.slice(0, 4900));
+    return json({ ok: true, sent });
+  }
+
   // LINE 小幫手設定
   if (path === "line" && method === "GET") {
     // 記住正式網址（LINE 回覆和每日通知的連結會用這個）；從 workers.dev 進來時不覆蓋 pages.dev
