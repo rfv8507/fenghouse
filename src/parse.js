@@ -58,6 +58,16 @@ export function money(s) {
 }
 
 // 「7706/季」「3萬/年」換算成每月（四捨五入）；沒寫期間就當每月
+// 地址統一寫法：臺→台，「數字-數字」→「之」（630-1號→630之1號、3F-8→3樓之8、號5-8→號5樓之8、4F→4樓）
+export const tidyAddress = (a) => toHalf(String(a || "")).trim().replace(/^臺中市/, "台中市")
+  .replace(/(\d+)\s*-\s*(\d+)\s*號/g, "$1之$2號")
+  .replace(/號\s*(\d{1,2})\s*-\s*(\d+)(?![\d樓F])/gi, "號$1樓之$2")
+  .replace(/(\d+)\s*F/gi, "$1樓")
+  .replace(/樓\s*-\s*(\d+)/g, "樓之$1");
+// 比對用：去掉縣市、行政區、空白和括號註記，只留「路段巷弄號樓之幾」
+export const addressKey = (a) => tidyAddress(a).replace(/\s+/g, "").replace(/\(.*?\)/g, "")
+  .replace(/^(台中市|臺中市)/, "").replace(/^[一-龥]{1,3}區/, "").replace(/^台中市/, "");
+
 // 管理費：「2400（雙月繳）」「12339（三個月繳一次，4113/月）」「雙月繳約9500，一年繳52463」「7706/季（年繳打9折）」
 // 回傳 { fee: 每月金額, period: 繳法 }。數字後面沒寫單位的，當成每月金額（記事本習慣先寫每月、括號再寫總額）
 export function parseMgmt(text) {
@@ -328,11 +338,7 @@ export function parseListingText(raw, opts = {}) {
   if (e.address) out.address = e.address;
   // 地址只存在後台（不在網站公開欄位裡），所以保留完整的門牌、樓層、之幾，方便幫客人確認是哪一間
   // 「數字-數字」照 kaze 的寫法統一成「之」：630-1號→630之1號、3F-8→3樓之8、號5-8→號5樓之8、4F→4樓（和匯入工具一致）
-  if (out.address) out.address = out.address.replace(/^臺中市/, "台中市")
-    .replace(/(\d+)\s*-\s*(\d+)\s*號/g, "$1之$2號")
-    .replace(/號\s*(\d{1,2})\s*-\s*(\d+)(?![\d樓F])/gi, "號$1樓之$2")
-    .replace(/(\d+)\s*F/gi, "$1樓")
-    .replace(/樓\s*-\s*(\d+)/g, "樓之$1");
+  if (out.address) out.address = tidyAddress(out.address);
   if (e.district) out.district = DISTRICTS.find((x) => x.startsWith(e.district.replace(/區$/, ""))) || e.district;
   if (e.mrt) out.mrt = e.mrt.endsWith("站") ? e.mrt : e.mrt + "站";
   if (e.type) parseLayout(e.type, out), (out.type = out.type || e.type);

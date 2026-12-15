@@ -8,6 +8,7 @@
 //   line:target:<userId> 照片要加到哪一間（30 分鐘有效）
 
 import { parseListingText, autoTitle, PARKING_TYPES, STATUSES, OFF_MARKET, isOnMarket } from "./parse.js";
+import { isAnnouncement, applyAnnouncement, announceText } from "./announce.js";
 
 const TARGET_TTL = 30 * 60;
 const MAX_PHOTOS = 30;
@@ -133,6 +134,7 @@ const HELP = `【怎麼用】
    收斡旋可以順便寫客人要談什麼：「A123 收斡旋 想談 16000 含管理費」。
 4. 改資料：傳「A123 租金 15000」或「A123」換行後貼要改的欄位。
 5. 查詢：傳「A123」看這間的資料。
+6. 群組公告：把群組裡「@All 自租下／自住下／釋出／資訊更新／不合作／可以行銷／不能行銷＋地址」的公告轉傳過來，會照地址找到物件並更新（不能行銷＝暫不行銷）。
 
 其他指令：清單、檢查、租約（快到期的簽約物件）、範本、說明`;
 
@@ -163,6 +165,12 @@ async function handleText(env, uid, text, core, origin) {
   if (/^(檢查|每日檢查)$/.test(cmd)) return checkText(await core.dailyCheck(env, { push: false }));
   if (/^(下架)$/.test(cmd)) return `要下架哪一間？請傳「物件編號 狀態」，例如「A123 自租下」。狀態可以用：${OFF_MARKET.join("、")}`;
   if (/^(租約|到期|租約到期)$/.test(cmd)) return leaseText(core.leasesDue(await core.readAll(env)));
+
+  // 群組公告（@All 自租下／釋出／資訊更新…＋地址）：轉傳過來就照公告更新網站
+  if (isAnnouncement(text)) {
+    const at = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+    return announceText(await applyAnnouncement(env, core, text, { at, applyEdit }));
+  }
 
   const idm = text.match(ID_RE);
   if (idm) {
@@ -250,7 +258,7 @@ async function createFromText(env, uid, text, core, origin, forcedId) {
 }
 
 // 把解析出來的欄位套到現有物件上，回傳改了哪些欄位
-function applyEdit(l, f) {
+export function applyEdit(l, f) {
   const changed = [];
   const names = {
     title: "標題", address: "地址", district: "行政區", mrt: "捷運站", type: "類型", building: "型態", layout: "格局", rooms: "房數",

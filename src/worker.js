@@ -3,7 +3,8 @@
 import { publicTitle, autoLocation, hasRoad, stripPrivate, agentsFrom, STATUSES, ON_MARKET, OFF_MARKET, isOnMarket } from "./parse.js";
 import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
-import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
+import { applyAnnouncement } from "./announce.js";
+import { lineWebhook, applyEdit, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
 import { threadsTick, threadsAdmin } from "./threads.js";
 import "../public/match.js"; // 找房需求配對（和後台共用，設定 globalThis.FZMatch）
 const FZ = globalThis.FZMatch;
@@ -393,6 +394,13 @@ async function admin(request, env, path) {
   }
 
   if (path === "check" && method === "POST") return json(await dailyCheck(env));
+
+  // 群組公告 → 更新物件（每日檢查從 LINE 群組讀出來，一則一則送進來；規則在 src/announce.js）
+  if (path === "announce" && method === "POST") {
+    const { text, at, dryRun } = await request.json().catch(() => ({}));
+    if (!String(text || "").trim()) return json({ error: "text 不能是空的" }, 400);
+    return json(await applyAnnouncement(env, core, String(text), { at: String(at || ""), dryRun: !!dryRun, applyEdit }));
+  }
 
   // 外部工具（電腦上的每日檢查）把摘要用 LINE 傳給已綁定的管理者。
   // 每天（台灣時間）最多 5 則，避免程式出錯時把 LINE 每月則數用光
