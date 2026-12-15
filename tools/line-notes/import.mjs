@@ -7,6 +7,7 @@
 //   node tools/line-notes/import.mjs --fix-place     已上傳的物件改用新的標題、位置（社區名稱／最近地標，不寫路名）、統一格式的介紹，後台地址補到幾號幾樓之幾，不會新增
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
 //   node tools/line-notes/import.mjs --fix-mgmt      管理費寫雙月繳／季繳／半年繳／年繳的，更新每月管理費和繳費方式，不會新增
+//   node tools/line-notes/import.mjs --fix-notes fixed-notes.applied.json   清單裡的記事（重新核對過文字的）更新網站上的介紹、附加設備、內部備註和房東欄，不會新增
 //   node tools/line-notes/import.mjs --fix-parking   照「車位待補.txt」裡 kaze 填好的類型、月費更新網站車位，不會新增
 //                       （--fix-equipment 也會優先用這個檔案填好的車位，不會被截圖辨識錯字蓋回去）
 //
@@ -48,6 +49,7 @@ const FIX_PLACE = args.includes("--fix-place");
 const FIX_EQUIPMENT = args.includes("--fix-equipment");
 const FIX_PARKING = args.includes("--fix-parking");
 const FIX_MGMT = args.includes("--fix-mgmt");
+const FIX_NOTES = opt("--fix-notes", "");   // 清單檔（json 陣列或物件，key 是記事資料夾編號）：文字重新核對過的記事
 const PARKING_TXT = path.resolve(opt("--parking-file", path.join(HERE, "..", "..", "車位待補.txt")));
 const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
 const TAKE_DOWN_STATUS = opt("--down-status", "自租下");
@@ -572,6 +574,41 @@ async function fixEquipment(items, state) {
   console.log(`\n改了 ${changed} 間，${same} 間本來就對，${unknown} 間記事沒寫設備和車位、或待確認（沒動）。到網站看看：${SITE}\n`);
 }
 
+// 重新核對過文字的記事（fixed-notes.json 套用後）：網站上的介紹、附加設備、內部備註（記事原文）和房東欄換成新的文字。
+// 介紹後台有人手動改過的不動；內部備註只換「【LINE 記事本搬移…】」那段，前面有人手動加的保留。標題、地址、照片、狀態都不動。
+async function fixNotes(items, state) {
+  const raw = JSON.parse(fs.readFileSync(path.resolve(DIR, FIX_NOTES), "utf8"));
+  const want = new Set((Array.isArray(raw) ? raw : Object.keys(raw)).map((x) => String(x).padStart(4, "0")));
+  const cookie = await login();
+  const byId = new Map((await api(cookie, "GET", "listings")).listings.map((l) => [l.id, l]));
+  const MARK = "【LINE 記事本搬移";
+  const digits = (s) => String(s || "").replace(/\D/g, "");
+  let changed = 0, same = 0;
+  for (const it of items) {
+    if (!want.has(it.note.folder)) continue;
+    const st = state.notes[it.note.key];
+    const cur = st?.id && byId.get(st.id);
+    if (!cur) { console.log(`？ ${it.note.folder} 網站上找不到（還沒上傳或已刪除）`); continue; }
+    const next = { ...cur };
+    const msg = [];
+    if (isAutoDescription(cur.description, it.note.text) && it.data.description !== (cur.description || "")) { next.description = it.data.description; msg.push("介紹"); }
+    else if (!isAutoDescription(cur.description, it.note.text)) msg.push("（介紹後台改過，沒動）");
+    const eq = equipmentOf(it.note.text);
+    const before = cur.equipment || [];
+    if (eq !== null && !(eq.length === before.length && eq.every((x) => before.includes(x)))) { next.equipment = eq; msg.push(`設備 ${before.join("、") || "（無）"} → ${eq.join("、") || "（無）"}`); }
+    const block = it.data.note.slice(it.data.note.indexOf(MARK));
+    const at = String(cur.note || "").indexOf(MARK);
+    if (at >= 0 && cur.note.slice(at) !== block) { next.note = cur.note.slice(0, at) + block; msg.push("內部備註"); }
+    else if (at < 0) msg.push("（內部備註後台改過，沒動）");
+    if (it.data.landlord && it.data.landlord !== (cur.landlord || "") && (!cur.landlord || digits(cur.landlord) === digits(it.data.landlord))) { next.landlord = it.data.landlord; msg.push("房東欄"); }
+    if (!msg.some((m) => !m.startsWith("（"))) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
+    changed++;
+    console.log(`📝 ${st.id}  ${cur.title}：${msg.join("；")}`);
+  }
+  console.log(`\\n改了 ${changed} 間，${same} 間本來就對。到後台看看：${SITE}/admin.html\\n`);
+}
+
 function report(created, photos) {
   console.log(`\n這次新增 ${created} 間、上傳 ${photos} 張照片。到後台看看：${SITE}/admin.html\n`);
 }
@@ -579,6 +616,20 @@ function report(created, photos) {
 // ---------- 主程式 ----------
 const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) : { notes: {} };
 const notes = loadNotes();
+// 記事文字改過（fixed-notes.json 核對後寫回 note.txt）時 key 會變：照資料夾編號接回原本上傳的紀錄，才不會被當成新物件、或更新時找不到
+{
+  const keys = new Set(notes.map((n) => n.key));
+  const byFolder = new Map(Object.entries(state.notes).filter(([, v]) => v.folder && v.id).map(([k, v]) => [v.folder, k]));
+  let rekeyed = 0;
+  for (const n of notes) {
+    const old = byFolder.get(n.folder);
+    if (state.notes[n.key] || !old || keys.has(old)) continue;
+    state.notes[n.key] = state.notes[old];
+    delete state.notes[old];
+    rekeyed++;
+  }
+  if (rekeyed) { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); console.log(`文字核對過的記事 ${rekeyed} 則，已接回原本上傳的物件。`); }
+}
 if (!notes.length) fail(`${DIR} 裡沒有記事（每則記事應該是一個資料夾，裡面有 note.txt）`);
 const items = dedupe(notes.map((note) => ({ note, ...build(note) })), state);
 for (const it of items) {
@@ -594,6 +645,7 @@ else if (FIX_PLACE) await fixPlace(items, state);
 else if (FIX_EQUIPMENT) await fixEquipment(items, state);
 else if (FIX_PARKING) await fixParking();
 else if (FIX_MGMT) await fixMgmt(items, state);
+else if (FIX_NOTES) await fixNotes(items, state);
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
