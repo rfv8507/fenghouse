@@ -181,7 +181,8 @@ function fit(text, max = 490) {
   const ls = text.split("\n");
   while (tLen(ls.join("\n")) > max && [...ls[0]].length > 12) ls[0] = [...ls[0]].slice(0, -2).join("").replace(/…$/, "") + "…";
   text = ls.join("\n");
-  while (tLen(text) > max) text = [...text].slice(0, -2).join("");
+  // 最後手段：拿掉「想看房私訊」那行（公司與證號一定要留在最下面）
+  if (tLen(text) > max) text = text.split("\n").filter((x) => !x.startsWith("想看房")).join("\n").replace(/\n{3,}/g, "\n\n");
   return text;
 }
 export function draftFor(l, origin, variant) {
