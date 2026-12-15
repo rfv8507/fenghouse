@@ -46,7 +46,9 @@ const ROAD = /[路街]|大道|\d+\s*[巷弄號]/;
 // matchLandmarks 由 import.mjs 傳進來（place.mjs），避免互相 import
 export function descriptionOf(text, fields = {}, matchLandmarks = () => []) {
   const lines = [];
-  const perks = perksFrom(text).filter((s) => !IN_EQUIPMENT.includes(s));
+  // 「租補：不可」（或「可➡️不可」）時，優點清單裡舊的「可租補」不算
+  const noSubsidy = /^\s*租補\s*[:：]\s*(?:可\s*(?:➡️?|→|->)\s*)?不可/m.test(String(text));
+  const perks = perksFrom(text).filter((s) => !IN_EQUIPMENT.includes(s) && !(noSubsidy && s === "可申請租補"));
   if (perks.length) lines.push(`物件特色：${perks.join("｜")}`);
   const lms = [...new Set(matchLandmarks(text).map((m) => m.name))].filter((n) => !ROAD.test(n)).slice(0, 4);
   if (lms.length) lines.push(`生活機能：近${lms.join("、")}`);

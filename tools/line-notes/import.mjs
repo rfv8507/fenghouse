@@ -8,6 +8,7 @@
 //   node tools/line-notes/import.mjs --fix-equipment 已上傳的物件重新判斷附加設備（全勾＝591 設備全有，「除…」的沒有）和車位（類型、另租月費），不會新增
 //   node tools/line-notes/import.mjs --fix-mgmt      管理費寫雙月繳／季繳／半年繳／年繳的，更新每月管理費和繳費方式，不會新增
 //   node tools/line-notes/import.mjs --fix-notes fixed-notes.applied.json   清單裡的記事（重新核對過文字的）更新網站上的介紹、附加設備、內部備註和房東欄，不會新增
+//   node tools/line-notes/import.mjs --fix-subsidy   記事寫「申請租補租金要加價」的，更新網站的租補加價（subsidyExtra）；寫「租補：不可」的拿掉介紹裡的「可申請租補」，不會新增
 //   node tools/line-notes/import.mjs --fix-parking   照「車位待補.txt」裡 kaze 填好的類型、月費更新網站車位，不會新增
 //                       （--fix-equipment 也會優先用這個檔案填好的車位，不會被截圖辨識錯字蓋回去）
 //
@@ -33,6 +34,7 @@ const { parseListingText, autoTitle } = await import(pathToFileURL(path.join(HER
 const { placeOf, floorInfo, matchLandmarks } = await import(pathToFileURL(path.join(HERE, "place.mjs")).href);
 const { descriptionOf, isAutoDescription } = await import(pathToFileURL(path.join(HERE, "perks.mjs")).href);
 const { equipmentOf } = await import(pathToFileURL(path.join(HERE, "equip.mjs")).href);
+const { subsidyExtraOf } = await import(pathToFileURL(path.join(HERE, "subsidy.mjs")).href);
 const { parkingOf } = await import(pathToFileURL(path.join(HERE, "parking.mjs")).href);
 
 const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
@@ -49,6 +51,7 @@ const FIX_PLACE = args.includes("--fix-place");
 const FIX_EQUIPMENT = args.includes("--fix-equipment");
 const FIX_PARKING = args.includes("--fix-parking");
 const FIX_MGMT = args.includes("--fix-mgmt");
+const FIX_SUBSIDY = args.includes("--fix-subsidy");
 const FIX_NOTES = opt("--fix-notes", "");   // 清單檔（json 陣列或物件，key 是記事資料夾編號）：文字重新核對過的記事
 const PARKING_TXT = path.resolve(opt("--parking-file", path.join(HERE, "..", "..", "車位待補.txt")));
 const TAKE_DOWN = opt("--take-down", "");   // 清單檔（json 陣列，記事資料夾編號）：這些物件改成下架狀態
@@ -107,6 +110,7 @@ function build(note) {
     community: place.community, location: place.location,   // 地址（address）只留在後台，網站上顯示 location
     ...floorInfo(note.text, fields),                        // 多層（1~4、2、3、5）寫在 floorText；樓層大於總樓層＝頂樓加蓋
     ...(parkingOf(note.text) || {}),                       // 車位類型和另租月費（認得截圖辨識的錯字）
+    subsidyExtra: subsidyExtraOf(note.text, fields.rent, fields.mgmtFee) || "",    // 申請租補時租金要加多少（每月），租補試算用
     features: fields.features || [], pending: fields.pending || [], equipment: equipmentOf(note.text) ?? fields.equipment ?? [], includes: fields.includes || [],
     note: [fields.note, `【LINE 記事本搬移 ${note.meta.postedAt || ""} ${note.meta.author || ""}】\n${note.text}`.trim()].filter(Boolean).join("\n\n"),
     photos: [],
@@ -609,6 +613,38 @@ async function fixNotes(items, state) {
   console.log(`\\n改了 ${changed} 間，${same} 間本來就對。到後台看看：${SITE}/admin.html\\n`);
 }
 
+// 已上傳的物件：記事寫申請租補要加租金的，填網站的「租補加價」（subsidyExtra，每月元，租補試算會加上去）；
+// 記事寫「租補：不可」但介紹還有「可申請租補」的（優點清單寫了舊的「可租補」），介紹拿掉它。其他欄位不動。
+async function fixSubsidy(items, state) {
+  const cookie = await login();
+  const byId = new Map((await api(cookie, "GET", "listings")).listings.map((l) => [l.id, l]));
+  let changed = 0, same = 0;
+  const done = new Set();
+  for (const it of items) {
+    const st = state.notes[it.note.key];
+    if (!st?.id || done.has(st.id)) continue;
+    done.add(st.id);
+    const cur = byId.get(st.id);
+    if (!cur) continue;
+    const next = { ...cur };
+    const msg = [];
+    const extra = subsidyExtraOf(it.note.text, cur.rent, cur.mgmtFee);
+    if (extra !== null && String(extra || "") !== String(cur.subsidyExtra || "")) {
+      next.subsidyExtra = extra || "";
+      msg.push(`租補加價 ${cur.subsidyExtra ? `${cur.subsidyExtra}/月` : "（無）"} → ${extra ? `${extra}/月` : "（無，雙租補才加）"}（租金 ${cur.rent}）`);
+    }
+    if (/可申請租補/.test(cur.description || "") && !/可申請租補/.test(it.data.description) && !(cur.features || []).includes("可申請租補") && isAutoDescription(cur.description, it.note.text)) {
+      next.description = String(cur.description).replace(/｜可申請租補|可申請租補｜|物件特色：可申請租補\n?/g, "");
+      msg.push("介紹拿掉「可申請租補」（記事寫租補不可）");
+    }
+    if (!msg.length) { same++; continue; }
+    await api(cookie, "PUT", `listings/${st.id}`, { ...next, status: cur.status });
+    changed++;
+    console.log(`💰 ${st.id}  ${cur.title}：${msg.join("；")}`);
+  }
+  console.log(`\n改了 ${changed} 間，${same} 間本來就對。到網站看看：${SITE}\n`);
+}
+
 function report(created, photos) {
   console.log(`\n這次新增 ${created} 間、上傳 ${photos} 張照片。到後台看看：${SITE}/admin.html\n`);
 }
@@ -646,6 +682,7 @@ else if (FIX_EQUIPMENT) await fixEquipment(items, state);
 else if (FIX_PARKING) await fixParking();
 else if (FIX_MGMT) await fixMgmt(items, state);
 else if (FIX_NOTES) await fixNotes(items, state);
+else if (FIX_SUBSIDY) await fixSubsidy(items, state);
 else if (SYNC_PHOTOS) await syncPhotos(items, state);
 else if (UPLOAD) await upload(items, state);
 else console.log("確認預覽沒問題後，加上 --upload 再執行一次就會匯入。");
