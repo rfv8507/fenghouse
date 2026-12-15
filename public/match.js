@@ -90,9 +90,9 @@
     return { id: l.id, full: misses.length === 0, hits, misses, score: hits.length * 2 - misses.length * 3 };
   }
 
-  // 只配「上架」的物件：完全符合的在前，再依接近度
-  function top(c, listings, n = 5) {
-    return listings.filter((l) => l.status === "上架").map((l) => ({ l, m: match(c, l) }))
+  // 只配上架中的物件（後台傳 isOn：上架、收斡旋、沒定）：完全符合的在前，再依接近度
+  function top(c, listings, n = 5, isOn = (l) => l.status === "上架") {
+    return listings.filter(isOn).map((l) => ({ l, m: match(c, l) }))
       .filter(({ m }) => m.full || m.misses.length <= 1)
       .sort((a, b) => Number(b.m.full) - Number(a.m.full) || b.m.score - a.m.score || monthly(a.l) - monthly(b.l))
       .slice(0, n);

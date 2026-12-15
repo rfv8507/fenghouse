@@ -7,9 +7,8 @@
 //   line:bind:<6位數>    後台產生的綁定碼（10 分鐘有效）
 //   line:target:<userId> 照片要加到哪一間（30 分鐘有效）
 
-import { parseListingText, autoTitle, PARKING_TYPES } from "./parse.js";
+import { parseListingText, autoTitle, PARKING_TYPES, STATUSES, OFF_MARKET, isOnMarket } from "./parse.js";
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
 const TARGET_TTL = 30 * 60;
 const MAX_PHOTOS = 30;
 
@@ -129,11 +128,13 @@ async function handle(env, e, core, origin) {
 const HELP = `【怎麼用】
 1. 新增物件：直接貼上記事本的物件資料，會自動上架，並回覆物件編號。
 2. 加照片：新增或查詢物件後 30 分鐘內傳照片，會加到那一間（第一張是封面）。
-3. 改狀態：傳「A123 自租下」（也可以用 自住下、禁上各大平台、不合作、暫不行銷、上架）。
+3. 改狀態：傳「A123 自租下」（也可以用 收定、簽約、自住下、禁上各大平台、不合作、暫不行銷、上架、收斡旋、沒定）。
+   簽約可以順便寫租期：「A123 簽約 2026/1/1-2027/12/31」，到期前 2 週會提醒你。
+   收斡旋可以順便寫客人要談什麼：「A123 收斡旋 想談 16000 含管理費」。
 4. 改資料：傳「A123 租金 15000」或「A123」換行後貼要改的欄位。
 5. 查詢：傳「A123」看這間的資料。
 
-其他指令：清單、檢查、範本、說明`;
+其他指令：清單、檢查、租約（快到期的簽約物件）、範本、說明`;
 
 const TEMPLATE = `標題：
 地址：
@@ -160,7 +161,8 @@ async function handleText(env, uid, text, core, origin) {
   if (/^(範本|格式|模板)$/.test(cmd)) return `可以照這個格式填，不用每一欄都有，也可以直接貼記事本原文：\n\n${TEMPLATE}`;
   if (/^(清單|列表|物件清單)$/.test(cmd)) return listText(await core.readAll(env));
   if (/^(檢查|每日檢查)$/.test(cmd)) return checkText(await core.dailyCheck(env, { push: false }));
-  if (/^(下架)$/.test(cmd)) return `要下架哪一間？請傳「物件編號 狀態」，例如「A123 自租下」。狀態可以用：${STATUSES.slice(1).join("、")}`;
+  if (/^(下架)$/.test(cmd)) return `要下架哪一間？請傳「物件編號 狀態」，例如「A123 自租下」。狀態可以用：${OFF_MARKET.join("、")}`;
+  if (/^(租約|到期|租約到期)$/.test(cmd)) return leaseText(core.leasesDue(await core.readAll(env)));
 
   const idm = text.match(ID_RE);
   if (idm) {
@@ -179,9 +181,21 @@ async function handleText(env, uid, text, core, origin) {
     const st = STATUSES.find((s) => r0 === s || r0 === `改${s}` || r0 === `狀態${s}` || rest.replace(/\s/g, "") === s || rest.replace(/\s/g, "") === `改${s}` || rest.replace(/\s/g, "") === `狀態${s}`);
     if (st) {
       await core.setStatus(env, id, st);
-      return st === "上架" ? `${id} 已重新上架。\n${origin}/#/${id}` : `${id} 已改成「${st}」，網站上不會再顯示這間。`;
+      return statusReply(id, st, l, origin);
     }
-    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？請傳「${id} 自租下」、「${id} 自住下」、「${id} 禁上各大平台」、「${id} 不合作」或「${id} 暫不行銷」。`;
+    // 「A123 簽約 2026/1/1-2027/12/31」「A123 收斡旋 想談 16000」：改狀態，順便記下租期或要談的內容
+    const sm = /^(?:改|狀態)?\s*(簽約|收斡旋)\s*[:：]?\s*([\s\S]+)$/.exec(rest);
+    if (sm) {
+      const [, st2, extra] = sm;
+      if (st2 === "簽約") {
+        const ds = leaseDates(extra);
+        if (!ds) return `看不懂租約期間。可以這樣寫：\n${id} 簽約 2026/1/1-2027/12/31\n或只寫到期日：${id} 簽約 到 2027/12/31`;
+        Object.assign(l, ds);
+      } else l.negotiation = extra.trim().slice(0, 1000);
+      await core.save(env, id, l, st2);
+      return statusReply(id, st2, l, origin);
+    }
+    if (/^下架$/.test(rest)) return `${id} 要改成哪個狀態？例如「${id} 收定」、「${id} 簽約 2026/1/1-2027/12/31」、「${id} 自租下」。可以用：${OFF_MARKET.join("、")}`;
     if (/^(刪除照片|照片清空|清空照片)$/.test(rest.replace(/\s/g, ""))) {
       await core.save(env, id, { ...l, photos: [] }, l.status);
       return `${id} 的照片都清掉了，可以重新傳照片。`;
@@ -242,6 +256,7 @@ function applyEdit(l, f) {
     title: "標題", address: "地址", district: "行政區", mrt: "捷運站", type: "類型", building: "型態", layout: "格局", rooms: "房數",
     sizePing: "坪數", floor: "樓層", totalFloors: "總樓層", rent: "租金", mgmtFee: "管理費", mgmtPeriod: "管理費繳法", parking: "車位", parkingFee: "車位另租",
     gender: "性別", description: "介紹", note: "備註", landlord: "房東", rooftop: "頂加", community: "社區", location: "網站位置",
+    lineHolder: "誰有屋主賴", developer: "開發業務",
   };
   for (const k of Object.keys(names)) {
     if (k in f && f[k] !== l[k]) { l[k] = f[k]; changed.push(names[k]); }
@@ -273,11 +288,15 @@ function summary(l, core, origin, { brief = false } = {}) {
     l.pending?.length ? `待確認：${l.pending.join("、")}` : "",
     l.gender && l.gender !== "男女皆可" ? `性別：${l.gender}` : "",
     `照片：${(l.photos || []).length} 張`,
+    !brief && l.lineHolder ? `屋主賴：${l.lineHolder}` : "",
+    !brief && l.developer ? `開發：${l.developer}` : "",
+    !brief && l.status === "簽約" ? `租約：${l.leaseStart || "？"} ~ ${l.leaseEnd || "？（還沒填到期日）"}` : "",
+    !brief && l.status === "收斡旋" && l.negotiation ? `斡旋內容：${l.negotiation}` : "",
   ].filter(Boolean);
   if (!brief) {
     const probs = core.problemsOf(l);
     if (probs.length) lines.push(`需要處理：${probs.join("、")}`);
-    if (l.status === "上架") lines.push(`${origin}/#/${l.id}`);
+    if (isOnMarket(l.status)) lines.push(`${origin}/#/${l.id}`);
   }
   return lines.join("\n");
 }
@@ -285,17 +304,44 @@ function summary(l, core, origin, { brief = false } = {}) {
 function problemsText(l, core) {
   const probs = core.problemsOf(l).filter((p) => p !== "沒有照片");
   const blocking = probs.filter((p) => !p.startsWith("待確認"));
-  if (l.status !== "上架") return `目前狀態：${l.status}（網站上不顯示）`;
+  if (!isOnMarket(l.status)) return `目前狀態：${l.status}（網站上不顯示）`;
   if (blocking.length) return `還不會出現在網站上，因為：${blocking.join("、")}`;
   return "網站上已經是最新資料。";
 }
 
 function listText(all) {
-  const on = all.filter((l) => l.status === "上架").sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const on = all.filter((l) => isOnMarket(l.status)).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   const off = all.length - on.length;
   if (!all.length) return "目前還沒有物件。直接貼上物件資料就能新增。";
   const rows = on.slice(0, 40).map((l) => `${l.id} ${l.title?.includes(l.district) ? "" : l.district || ""} ${l.title || ""} ${l.rent ? fmt(l.rent) : ""}`.replace(/\s+/g, " ").trim());
   return `上架中 ${on.length} 間、已下架 ${off} 間\n\n${rows.join("\n")}${on.length > 40 ? `\n…還有 ${on.length - 40} 間，請到後台查看` : ""}`;
+}
+
+function statusReply(id, st, l, origin) {
+  if (st === "上架") return `${id} 已重新上架。\n${origin}/#/${id}`;
+  if (st === "收斡旋") return `${id} 已改成「收斡旋」，網站上照常顯示。${l.negotiation ? `\n要談的：${l.negotiation}` : `\n要記下客人想談什麼，可以傳「${id} 收斡旋 想談 16000」。`}`;
+  if (st === "沒定") return `${id} 已改成「沒定」，網站上照常顯示，繼續招租。\n${origin}/#/${id}`;
+  if (st === "收定") return `${id} 已改成「收定」，網站上不會再顯示這間。\n簽約後傳「${id} 簽約 2026/1/1-2027/12/31」；客人或屋主反悔就傳「${id} 沒定」重新上架。`;
+  if (st === "簽約") return l.leaseEnd
+    ? `${id} 已改成「簽約」，網站上不會再顯示這間。\n租約 ${l.leaseStart || "？"} ~ ${l.leaseEnd}，到期前 2 週會提醒你聯繫屋主。`
+    : `${id} 已改成「簽約」，網站上不會再顯示這間。\n⚠️ 還沒填租約期間，到期前沒辦法提醒你。請傳「${id} 簽約 2026/1/1-2027/12/31」。`;
+  return `${id} 已改成「${st}」，網站上不會再顯示這間。`;
+}
+
+// 「2026/1/1-2027/12/31」「115/1/1~116/12/31」「到 2027/12/31」→ { leaseStart, leaseEnd }
+function leaseDates(text) {
+  const ds = [...String(text).matchAll(/(\d{2,4})\s*[./年-]\s*(\d{1,2})\s*[./月-]\s*(\d{1,2})\s*日?/g)].map(([, y, m, d]) => {
+    let yy = Number(y); if (yy < 1000) yy += 1911; // 民國年
+    const iso = `${yy}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    return isNaN(Date.parse(iso)) ? null : iso;
+  });
+  if (!ds.length || ds.includes(null)) return null;
+  return ds.length >= 2 ? { leaseStart: ds[0], leaseEnd: ds[1] } : { leaseStart: "", leaseEnd: ds[0] };
+}
+
+function leaseText(due) {
+  if (!due.length) return "最近 60 天內沒有要到期的簽約物件。";
+  return `簽約物件・60 天內到期：\n\n${due.map(({ l, left }) => `${l.id} ${l.title || ""}\n・${l.leaseEnd} 到期（${left > 0 ? `剩 ${left} 天` : left === 0 ? "今天" : `已過 ${-left} 天`}）${l.lineHolder ? `・屋主賴：${l.lineHolder}` : ""}`).join("\n\n")}`;
 }
 
 export function checkText(c) {

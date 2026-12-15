@@ -141,7 +141,7 @@
       <div class="toolbar">
         <div class="tabs" role="tablist" id="tabs"></div>
         <div class="tool-right">
-          <input type="search" id="q" placeholder="搜尋編號、標題、地址" aria-label="搜尋物件">
+          <input type="search" id="q" placeholder="搜尋編號、標題、地址、業務" aria-label="搜尋物件">
           <button type="button" class="btn primary" id="add">新增物件</button>
         </div>
       </div>
@@ -168,8 +168,16 @@
 
         <fieldset>
           <legend>狀態</legend>
-          <div class="seg" id="ed-status"></div>
-          <p class="hint">選「上架」以外的狀態，網站上就不會顯示這間。</p>
+          <div id="ed-status"></div>
+          <div class="st-extra st-lease" id="ed-lease" hidden>
+            <label>租約開始<input name="leaseStart" type="date"></label>
+            <label>租約到期<input name="leaseEnd" type="date"></label>
+            <p class="hint">到期前 2 週，LINE 小幫手會提醒你聯繫屋主、問要不要再招租。只填開始日的話，到期日會自動帶一年。</p>
+          </div>
+          <div class="st-extra" id="ed-nego" hidden>
+            <label class="full">客人想談什麼（收斡旋內容）<textarea name="negotiation" rows="3" placeholder="例如：想談 16000 含管理費、希望 3/1 起租、想加一台冷氣"></textarea></label>
+          </div>
+          <p class="hint" id="ed-st-hint"></p>
         </fieldset>
 
         <fieldset>
@@ -243,6 +251,10 @@
 
         <fieldset>
           <legend>內部資料（不會顯示在網站上）</legend>
+          <div class="two">
+            <label>誰有屋主賴<input name="lineHolder" list="agents" placeholder="例如 Roxanne"></label>
+            <label>開發業務<input name="developer" list="agents" placeholder="例如 Roxanne、建宏"></label>
+          </div>
           <label class="full">房東聯絡方式<input name="landlord"></label>
           <label class="full">備註<textarea name="note" rows="3"></textarea></label>
         </fieldset>
@@ -262,6 +274,22 @@
         <button type="submit" class="btn primary" id="ed-save">儲存</button>
       </footer>
     </form>
+  </dialog>
+
+  <!-- 物件資訊預覽（只看不改） -->
+  <dialog id="preview" class="editor preview">
+    <div class="pv-in">
+      <header class="ed-head">
+        <button type="button" class="icon-btn" data-pv-close aria-label="關閉">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+        </button>
+        <h2 id="pv-title">物件資訊</h2>
+        <button type="button" class="btn small" id="pv-text">產生文案</button>
+        <a id="pv-view" href="#" target="_blank" rel="noopener">網站上的頁面</a>
+        <button type="button" class="btn small primary" id="pv-edit">編輯</button>
+      </header>
+      <div class="ed-body pv-body" id="pv-body"></div>
+    </div>
   </dialog>
 
   <!-- 文案產生器 -->
@@ -292,6 +320,7 @@
 
   <datalist id="districts"></datalist>
   <datalist id="mrts"></datalist>
+  <datalist id="agents"></datalist>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="config.js"></script>
   <script src="match.js"></script>

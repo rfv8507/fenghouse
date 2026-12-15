@@ -31,7 +31,14 @@ const EQUIPMENT = [
 const INCLUDES = [["管理費", /管理費/], ["水費", /水/], ["電費", /電(?!梯)/], ["網路費", /網路|網/], ["瓦斯費", /瓦斯/], ["清潔費", /清潔/]];
 // 「車位」或「停車」開始，到逗號、句號或下一個欄位為止（括號內的月租也算進來）
 const PARK_SEG = /(?:(?:無|沒有|不含)\s*)?(?<!機)(?:車位|停車位?)[^,。;\n]*?(?:\([^)]*\)|(?=[,。;\n]|\s+(?:租金|管理費|可|不可|限|⚠)|$))/g;
-const STATUS_WORDS = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
+// 物件狀態：上架中（網站看得到）和下架（網站看不到）分兩組。Worker、LINE 小幫手、後台共用這一份
+// 收斡旋＝客人在談條件，照常上架；沒定＝收定後有一方反悔，重新招租，也照常上架
+// 收定、簽約＝下架；簽約要填租約期間，到期前 2 週 LINE 小幫手會提醒
+export const ON_MARKET = ["上架", "收斡旋", "沒定"];
+export const OFF_MARKET = ["收定", "簽約", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
+export const STATUSES = [...ON_MARKET, ...OFF_MARKET];
+export const isOnMarket = (s) => ON_MARKET.includes(s);
+const STATUS_WORDS = STATUSES;
 
 const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 const toHalf = (s) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -158,6 +165,7 @@ const KEYS = {
   water: /^(水費)$/, power: /^(電費)$/, gas: /^(瓦斯|瓦斯費)$/, internet: /^(網路|網路費)$/,
   facilities: /^(公設)$/, traffic: /^(鄰近交通|交通)$/, facing: /^(座向|坐向|朝向)$/, built: /^(成屋日期|完工日期|建築完工|屋齡)$/,
   garbage: /^(垃圾代收)$/,
+  lineHolder: /^(誰有賴|誰有屋主賴|屋主賴|有賴)$/, developer: /^(開發|開發業務)$/,
 };
 
 // text：使用者傳來的文字。回傳 { fields, warnings, found }
@@ -442,6 +450,10 @@ export function parseListingText(raw, opts = {}) {
   if (desc.length) out.description = stripPrivate(desc.join("\n"));
   if (e.note) out.note = e.note;
   if (e.landlord) out.landlord = e.landlord;
+  const ag = agentsFrom(rawLines.join("\n"));
+  const lh = e.lineHolder || ag.lineHolder, dv = e.developer || ag.developer;
+  if (lh) out.lineHolder = lh.trim().slice(0, 60);
+  if (dv) out.developer = dv.trim().slice(0, 60);
   if (/🈲\s*上?\s*各大平台|禁上各大平台/.test(rawLines.join("\n"))) out.status = "禁上各大平台";
   if (e.status) {
     const s = STATUS_WORDS.find((x) => e.status.includes(x));
@@ -460,6 +472,14 @@ export function parseListingText(raw, opts = {}) {
   const loc = autoLocation(out);
   if (loc) out.location = loc;
   return { fields: out, warnings: warn };
+}
+
+// 誰有屋主的 LINE（帶看方式裡的「（Roxanne有賴」）、開發業務（「開發：Roxanne、建宏」）：只給後台看
+export function agentsFrom(raw) {
+  const t = toHalf(String(raw || ""));
+  const lh = /\(\s*([^()\n]{1,30}?)\s*有\s*賴/.exec(t) || /([^\s():,]{1,20}?)\s*有\s*賴/.exec(t);
+  const dv = /^\s*開發(?:業務)?\s*:\s*(.+)$/m.exec(t);
+  return { lineHolder: lh ? lh[1].trim() : "", developer: dv ? dv[1].trim() : "" };
 }
 
 // ---------- 不能公開的內部資訊：帶看方式、鑰匙、密碼、房東屋主、電話、同業代號 ----------

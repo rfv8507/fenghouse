@@ -1,6 +1,6 @@
 // 豐找房 Cloudflare Worker：公開物件 API、管理後台 API、照片、每日檢查
 // 資料存在 D1（listings 資料表），照片存在 KV（PHOTOS）。
-import { publicTitle, autoLocation, hasRoad, stripPrivate } from "./parse.js";
+import { publicTitle, autoLocation, hasRoad, stripPrivate, agentsFrom, STATUSES, ON_MARKET, OFF_MARKET, isOnMarket } from "./parse.js";
 import { accountRoutes } from "./auth.js";
 import { tallyWebhook, adminInquiries } from "./inquiry.js";
 import { lineWebhook, lineConfigured, getAdmins, pushToAdmins, checkText, stGet, stPut, stDel } from "./line.js";
@@ -8,12 +8,17 @@ import { threadsTick, threadsAdmin } from "./threads.js";
 import "../public/match.js"; // 找房需求配對（和後台共用，設定 globalThis.FZMatch）
 const FZ = globalThis.FZMatch;
 
-const STATUSES = ["上架", "自租下", "自住下", "禁上各大平台", "不合作", "暫不行銷"];
+// 物件狀態在 parse.js：上架、收斡旋、沒定＝網站看得到；收定、簽約、自租下…＝下架
 // 車位類型：空白＝沒有車位。車位月租有金額＝可不租、另外計費；空白＝含在租金內
 // 管理費繳法：空白＝月繳。mgmtFee 一律存「換算成每月」的金額，預算篩選才準
 const MGMT_PERIODS = ["", "雙月繳", "季繳", "半年繳", "年繳"];
 const PARKING_TYPES = ["平面式", "機械式上層", "機械式中層", "機械式下層", "機械式平移"];
 const PUBLIC_STATUS = "上架";
+const isOn = (l) => !!l && isOnMarket(l.status);
+// 簽約：租約到期前幾天用 LINE 提醒你問屋主要不要再招租（每天台灣時間 9 點看一次）
+const LEASE_NOTICE_DAYS = 14;
+const LEASE_NOTICE_HOUR = 9;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SESSION_DAYS = 14;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
@@ -27,6 +32,8 @@ const PUBLIC_FIELDS = [
 const ADDRESS_LINE = /地址|\d+\s*(?:巷|弄|號(?![樓棟館]))/;
 function publicView(l) {
   const out = Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, l[k]]));
+  // 收斡旋、沒定是內部狀態，網站上一律顯示成「上架」
+  if (isOnMarket(l.status)) out.status = PUBLIC_STATUS;
   out.title = publicTitle(l);
   if (Number(l.floor) > 0 && Number(l.totalFloors) > 0 && Number(l.floor) > Number(l.totalFloors)) out.rooftop = true;
   if (!out.location || hasRoad(out.location)) out.location = autoLocation(l);
@@ -68,7 +75,10 @@ export default {
   // 每小時整點：Threads 每日行銷（到了設定的時段就發一篇）
   async scheduled(event, env, ctx) {
     if (event.cron === DAILY_CHECK_CRON) ctx.waitUntil(dailyCheck(env, { push: true }));
-    else ctx.waitUntil(threadsTick(env, threadsDeps).catch((err) => console.error("threads", err)));
+    else {
+      ctx.waitUntil(threadsTick(env, threadsDeps).catch((err) => console.error("threads", err)));
+      if (new Date(event.scheduledTime + 8 * 3600e3).getUTCHours() === LEASE_NOTICE_HOUR) ctx.waitUntil(leaseReminders(env).catch((err) => console.error("lease", err)));
+    }
   },
 };
 
@@ -102,6 +112,7 @@ export function problemsOf(l) {
   if (l.mgmtFee && !(Number(l.mgmtFee) >= 0)) out.push("管理費不是數字");
   if (l.parking && !PARKING_TYPES.includes(l.parking)) out.push(`車位類型「${l.parking}」不在清單中`);
   if ((l.pending || []).length) out.push(`待確認：${l.pending.join("、")}`);
+  if (l.status === "簽約" && !DATE_RE.test(l.leaseEnd || "")) out.push("簽約還沒填租約到期日（到期前沒辦法提醒）");
   return out;
 }
 const isBlocking = (msg) => !msg.startsWith("待確認");
@@ -123,6 +134,11 @@ function clean(input) {
     features: arr(input.features), pending: arr(input.pending), equipment: arr(input.equipment), includes: arr(input.includes),
     description: stripPrivate(s(input.description)), photos: arr(input.photos), note: s(input.note), landlord: s(input.landlord),
     listedAt: s(input.listedAt) || new Date().toISOString().slice(0, 10),
+    // 內部資料：誰有屋主的 LINE、開發業務、簽約租期、收斡旋內容（網站上都不顯示）
+    lineHolder: s(input.lineHolder).slice(0, 60), developer: s(input.developer).slice(0, 60),
+    leaseStart: DATE_RE.test(s(input.leaseStart)) ? s(input.leaseStart) : "",
+    leaseEnd: DATE_RE.test(s(input.leaseEnd)) ? s(input.leaseEnd) : "",
+    negotiation: s(input.negotiation).slice(0, 1000),
   };
 }
 
@@ -133,10 +149,17 @@ async function nextId(env) {
   return `A${next}`;
 }
 
+// 以前新增的物件沒有「誰有屋主賴」「開發業務」：從備註裡的記事本原文找出來顯示（下次儲存就會存進去）
+function withAgents(l) {
+  if (l.lineHolder && l.developer) return l;
+  const ag = agentsFrom(l.note);
+  return { ...l, lineHolder: l.lineHolder || ag.lineHolder.slice(0, 60), developer: l.developer || ag.developer.slice(0, 60) };
+}
+
 // ---------- 新物件上架時，配對客人需求並用 LINE 通知 ----------
 // 只通知「完全符合」且有寫區域或預算的需求；同一間每天最多通知一次（LINE 免費方案每月則數有限）
 async function notifyMatches(env, listing, opts = {}) {
-  if (opts.quiet || !listing || listing.status !== PUBLIC_STATUS) return;
+  if (opts.quiet || !isOn(listing)) return;
   try {
     const { results } = await env.DB.prepare("SELECT id, answers FROM inquiries WHERE status NOT IN ('已成交', '已結案')").all();
     const hits = results.map((r) => FZ.parse(JSON.parse(r.answers || "[]")))
@@ -173,13 +196,13 @@ async function saveListing(env, id, body, status) {
     .bind(JSON.stringify(data), STATUSES.includes(status) ? status : existing.status, new Date().toISOString(), id).run();
   await Promise.all(removed.map((u) => env.PHOTOS.delete(`photo:${u.slice(8)}`)));
   const l = await readOne(env, id);
-  if (existing.status !== PUBLIC_STATUS) await notifyMatches(env, l);
+  if (!isOn(existing)) await notifyMatches(env, l);
   return l;
 }
 async function setStatus(env, id, status) {
-  const before = status === PUBLIC_STATUS ? await readOne(env, id) : null;
+  const before = isOnMarket(status) ? await readOne(env, id) : null;
   await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, new Date().toISOString(), id).run();
-  if (before && before.status !== PUBLIC_STATUS) await notifyMatches(env, { ...before, status });
+  if (before && !isOn(before)) await notifyMatches(env, { ...before, status });
 }
 // 一次加一張照片（多張同時傳進來也不會互相蓋掉）。回傳目前張數；已滿則回傳 null
 async function appendPhoto(env, id, url, max) {
@@ -193,13 +216,13 @@ function httpError(status, message) {
 }
 const DAILY_CHECK_CRON = "0 19 * * *";
 const threadsDeps = { readAll, problemsOf, isBlocking, publicView };
-const core = { readAll, readOne, problemsOf, dailyCheck, create: createListing, save: saveListing, setStatus, appendPhoto };
+const core = { readAll, readOne, problemsOf, dailyCheck, create: createListing, save: saveListing, setStatus, appendPhoto, leasesDue: (all) => leasesDue(all, taiwanDay(), 60) };
 
 // ---------- 公開 ----------
 async function publicListings(env) {
   const all = await readAll(env);
   const listings = all
-    .filter((l) => l.status === PUBLIC_STATUS && !problemsOf(l).some((m) => isBlocking(m) && m !== "沒有照片"))
+    .filter((l) => isOn(l) && !problemsOf(l).some((m) => isBlocking(m) && m !== "沒有照片"))
     .map(publicView);
   return json({ generatedAt: new Date().toISOString(), listings }, 200, { "cache-control": "public, max-age=60" });
 }
@@ -295,7 +318,7 @@ async function admin(request, env, path) {
   if (path === "listings" && method === "GET") {
     const all = await readAll(env);
     const meta = await env.PHOTOS.get("meta:lastCheck", { type: "json" });
-    return json({ statuses: STATUSES, lastCheck: meta, listings: all.map((l) => ({ ...l, problems: problemsOf(l) })) });
+    return json({ statuses: STATUSES, onMarket: ON_MARKET, offMarket: OFF_MARKET, leaseNoticeDays: LEASE_NOTICE_DAYS, lastCheck: meta, listings: all.map((l) => ({ ...withAgents(l), problems: problemsOf(l) })) });
   }
 
   if (path === "listings" && method === "POST") {
@@ -316,7 +339,7 @@ async function admin(request, env, path) {
       if (!STATUSES.includes(status)) return json({ error: `狀態必須是：${STATUSES.join("、")}` }, 400);
       await env.DB.prepare("UPDATE listings SET status = ?, updated_at = ? WHERE id = ?").bind(status, now, id).run();
       const l = await readOne(env, id);
-      if (existing.status !== PUBLIC_STATUS) await notifyMatches(env, l);
+      if (!isOn(existing)) await notifyMatches(env, l);
       return json({ ok: true, listing: l });
     }
     if (!m[2] && method === "PUT") {
@@ -377,14 +400,14 @@ async function admin(request, env, path) {
 async function dailyCheck(env, { push = false } = {}) {
   const all = await readAll(env);
   const issues = all
-    .filter((l) => l.status === PUBLIC_STATUS)
+    .filter(isOn)
     .map((l) => ({ id: l.id, title: l.title, problems: problemsOf(l) }))
     .filter((x) => x.problems.length);
   const summary = {
     at: new Date().toISOString(),
     total: all.length,
-    online: all.filter((l) => l.status === PUBLIC_STATUS).length,
-    offline: all.filter((l) => l.status !== PUBLIC_STATUS).length,
+    online: all.filter(isOn).length,
+    offline: all.filter((l) => !isOn(l)).length,
     issues,
   };
   // 有問題才用 LINE 通知（免費方案每月推播則數有限）
@@ -393,4 +416,31 @@ async function dailyCheck(env, { push = false } = {}) {
   if (push && serious.length) summary.pushed = await pushToAdmins(env, checkText({ ...summary, issues: serious }) + `\n\n到後台修正：${(await env.PHOTOS.get("meta:origin")) || ""}/admin.html`).catch(() => 0);
   await env.PHOTOS.put("meta:lastCheck", JSON.stringify(summary));
   return summary;
+}
+
+// ---------- 簽約到期提醒 ----------
+// 狀態「簽約」、租約到期日在 14 天內（或已過期 30 天內）的物件，用 LINE 提醒你聯繫屋主問要不要再招租。
+// 同一間、同一個到期日只提醒一次；改了到期日（續約）會在新的到期日前再提醒。
+const daysUntil = (day, today) => Math.round((Date.parse(day) - Date.parse(today)) / 864e5);
+export function leasesDue(all, today = taiwanDay(), within = LEASE_NOTICE_DAYS) {
+  return all
+    .filter((l) => l.status === "簽約" && DATE_RE.test(l.leaseEnd || ""))
+    .map((l) => ({ l, left: daysUntil(l.leaseEnd, today) }))
+    .filter(({ left }) => left <= within && left >= -30)
+    .sort((a, b) => a.left - b.left);
+}
+async function leaseReminders(env) {
+  const due = [];
+  for (const d of leasesDue(await readAll(env))) if (!(await stGet(env, `lease:${d.l.id}:${d.l.leaseEnd}`))) due.push(d);
+  if (!due.length) return 0;
+  const origin = (await env.PHOTOS.get("meta:origin")) || "";
+  const rows = due.slice(0, 20).map(({ l, left }) => [
+    `・${l.id} ${l.title || ""}`,
+    `  租約 ${l.leaseStart ? `${l.leaseStart} ~ ` : "到 "}${l.leaseEnd}（${left > 0 ? `剩 ${left} 天` : left === 0 ? "今天到期" : `已過期 ${-left} 天`}）`,
+    l.landlord ? `  屋主：${l.landlord}` : "",
+    l.lineHolder ? `  屋主賴：${l.lineHolder}` : "",
+  ].filter(Boolean).join("\n"));
+  const sent = await pushToAdmins(env, `📅 租約快到期，記得聯繫屋主問要不要再招租：\n\n${rows.join("\n\n")}${due.length > 20 ? "\n…" : ""}\n\n要重新招租就到後台把狀態改回「上架」：${origin}/admin.html`);
+  if (sent) await Promise.all(due.map(({ l }) => stPut(env, `lease:${l.id}:${l.leaseEnd}`, "1", 120 * 86400)));
+  return sent;
 }
