@@ -1,5 +1,7 @@
 # 豐找房 FENGHOUSE
 
+> **2026-12 已停止營運。** 線上的 Worker 改成 `src/closed.js`，所有網址都回「已停止服務」，每日檢查、Threads 行銷、LINE 小幫手、租約提醒都不再執行。D1 物件資料庫和 KV 照片沒有刪除。要恢復，見 `wrangler.jsonc` 最上面的說明（或 git revert 關站的 commit）。
+
 台中租屋網站。物件資料存在 Cloudflare D1，網站和管理後台都跑在同一個 Cloudflare Worker 上（免費方案）。
 
 ## 網址
