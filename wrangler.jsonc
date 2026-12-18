@@ -1,15 +1,17 @@
 // 豐找房 Cloudflare Worker 設定
+// 2026-12 網站已停止營運：main 指向 src/closed.js（全部網址回「已停止服務」），排程全部拿掉。
+// 恢復：main 改回 "src/worker.js"、run_worker_first 改回 ["/api/*", "/photos/*", "/l/*"]、crons 改回 ["0 19 * * *", "0 * * * *"]。
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "fenghouse",
-  "main": "src/worker.js",
+  "main": "src/closed.js",
   "compatibility_date": "2026-12-01",
   // 保留在 Cloudflare 後台設定的變數（例如後台密碼），重新部署時不要清掉
   "keep_vars": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/photos/*", "/l/*"]
+    "run_worker_first": true
   },
   // 物件資料庫
   "d1_databases": [
@@ -19,7 +21,7 @@
   "kv_namespaces": [
     { "binding": "PHOTOS", "id": "638125996b5e4c88804c1d9dae4770aa" }
   ],
-  // 每天台灣時間 03:00 檢查物件；每小時整點看看要不要發 Threads（src/threads.js）
-  "triggers": { "crons": ["0 19 * * *", "0 * * * *"] },
+  // 已停止營運：清空排程（原本是每天 03:00 檢查物件、每小時整點發 Threads）
+  "triggers": { "crons": [] },
   "observability": { "enabled": true }
 }
